@@ -346,3 +346,12 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body_path: .github/release-body.md
+      - name: Send release details to the F-Droid repo
+        if: github.repository == 'mounsokdara/video-player'
+        env:
+          dispatch_token: ${{ secrets.fdroid_dispatch_token }}
+          release_tag: v${{ steps.ver.outputs.name }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $dispatch_token" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/mounsokdara/fdroid/dispatches \
+            -d "{\"event_type\":\"app-released\",\"client_payload\":{\"tag\":\"$release_tag\",\"commit\":\"$GITHUB_SHA\"}}"
