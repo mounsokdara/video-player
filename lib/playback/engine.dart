@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player_app/core/developer_log.dart';
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/playback/render_profile.dart';
+import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/settings/settings.dart';
 
 class EngineValue {
@@ -430,7 +431,14 @@ class PlaybackEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get _heldInBackground => PlaybackSession.away && !appSettings.backgroundPlay;
+
   Future<void> play() async {
+    if (_heldInBackground) {
+      DeveloperLog.player('play blocked in background');
+      wantPlay = false;
+      return;
+    }
     DeveloperLog.player('play');
     wantPlay = true;
     if (_completed) {
@@ -440,7 +448,7 @@ class PlaybackEngine extends ChangeNotifier {
     }
     _alive.add(this);
     await _pauseOthers();
-    if (!_mine) return;
+    if (!_mine || !wantPlay || _heldInBackground) return;
     await _NativeBus.call('play');
   }
 

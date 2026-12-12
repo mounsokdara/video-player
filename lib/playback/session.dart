@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -30,10 +31,16 @@ class PlaybackSession {
   static PlaybackEngine? controller;
   static VideoItem? item;
   static List<VideoItem> playlist = [];
+  static final Set<String> deletedPaths = <String>{};
   static int index = 0;
   static bool keepAlive = false;
+  static bool hideMiniPlayer = false;
   static bool transferring = false;
   static bool replacing = false;
+  static bool dockFull = false;
+  static final ValueNotifier<double> dockProgress = ValueNotifier<double>(0);
+  static VoidCallback? dockExpand;
+  static VoidCallback? dockCloser;
   static double speed = 1;
   static AspectMode aspect = AspectMode.fit;
   static VoidCallback? onMutated;
@@ -182,6 +189,7 @@ class PlaybackSession {
     PlaybackSession.speed = speed;
     PlaybackSession.aspect = aspect;
     keepAlive = true;
+    hideMiniPlayer = false;
     _endedLatch = false;
     _failStreak = 0;
     _listen();
@@ -214,6 +222,7 @@ class PlaybackSession {
     controller = null;
     item = null;
     playlist = [];
+    deletedPaths.clear();
     onMutated?.call();
     try {
       await dying?.pause();
@@ -259,7 +268,12 @@ class PlaybackSession {
     try {
       await controller?.pause();
     } catch (_) {}
-    await stop();
+    final closer = dockCloser;
+    if (closer != null) {
+      closer();
+    } else {
+      await stop();
+    }
     try {
       appNavigator.currentState?.popUntil((r) => r.isFirst);
     } catch (_) {}
@@ -279,8 +293,9 @@ class PlaybackSession {
     final keep = appSettings.backgroundPlay && c.wantPlay;
     if (!keep) {
       try {
-        if (c.value.isPlaying) await c.pause();
+        await c.pause();
       } catch (_) {}
+      await AndroidBridge.abandonAudioFocus();
       await AndroidBridge.stopBackground();
       return;
     }
@@ -410,6 +425,167 @@ class PlaybackSession {
     return math.max(0, math.min(n - 1, raw));
   }
 
+  static bool isDeleted(String? path) => path != null && deletedPaths.contains(path);
+
+  static bool isMissingSource(String path) {
+    if (path.isEmpty) return true;
+    if (deletedPaths.contains(path)) return true;
+    if (path.startsWith('content:') ||
+        path.startsWith('http://') ||
+        path.startsWith('https://') ||
+        path.startsWith('android.resource:')) {
+      return false;
+    }
+    try {
+      return !File(path).existsSync();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static bool isMissingOpenError(Object e) {
+    final s = e.toString().toLowerCase();
+    return s.contains('failed to instantiate extractor') ||
+        s.contains('nosuchfile') ||
+        s.contains('enoent') ||
+        s.contains('no such file') ||
+        s.contains('file not found') ||
+        s.contains('cannot open file') ||
+        s.contains('read-only file system');
+  }
+
+  static void appendToPlaylist(Iterable<VideoItem> items) {
+    // Append-only: this must never replace, reorder, or drop anything
+    // already queued, it only ever adds videos that truly aren't there yet.
+    // Path is the identity check, applied twice - once to decide what's new,
+    // once more over the merged result - so nothing already in the playlist
+    // can end up duplicated even if it slipped in by some other path.
+    final seen = <String>{for (final v in playlist) if (v.path.isNotEmpty) v.path};
+    final add = <VideoItem>[];
+    for (final v in items) {
+      if (v.path.isEmpty) continue;
+      if (seen.add(v.path)) add.add(v);
+    }
+    if (add.isEmpty) return;
+    final merged = [...playlist, ...add];
+    final recheck = <String>{};
+    playlist = [for (final v in merged) if (v.path.isEmpty || recheck.add(v.path)) v];
+    onMutated?.call();
+  }
+
+  static bool isInPlaylist(String path) => playlist.any((v) => v.path == path);
+
+  static void removeFromPlaylist(Iterable<String> paths) {
+    final drop = paths.toSet();
+    if (drop.isEmpty) return;
+    // `item` (the actually-playing video) is tracked separately from
+    // `playlist` and isn't driven by it, so the currently-playing entry can
+    // be removed from the list like any other without touching playback -
+    // same as how a deleted-from-disk file keeps playing "from memory"
+    // while disappearing from the queue. Refusing to remove it here used to
+    // silently no-op the whole request whenever it targeted the playing
+    // video, which is exactly the video this menu is most often opened for.
+    final keepPlaying = item?.path;
+    final wasPlayingAt = keepPlaying != null ? playlist.indexWhere((v) => v.path == keepPlaying) : -1;
+    final before = playlist.length;
+    playlist = [for (final v in playlist) if (!drop.contains(v.path)) v];
+    if (playlist.length == before) return;
+    if (keepPlaying != null) {
+      final i = playlist.indexWhere((v) => v.path == keepPlaying);
+      if (i >= 0) {
+        index = i;
+      } else if (playlist.isNotEmpty) {
+        // The playing video itself was removed from the list; land the
+        // cursor near where it used to sit so "up next" still makes sense.
+        index = wasPlayingAt.clamp(0, playlist.length - 1);
+      } else {
+        index = 0;
+      }
+    } else if (index >= playlist.length) {
+      index = playlist.isEmpty ? 0 : playlist.length - 1;
+    }
+    onMutated?.call();
+  }
+
+  static List<MapEntry<int, VideoItem>> removedSince(List<VideoItem> before) {
+    final now = {for (final v in playlist) v.path};
+    return [
+      for (var i = 0; i < before.length; i++)
+        if (!now.contains(before[i].path)) MapEntry(i, before[i]),
+    ];
+  }
+
+  static void restoreToPlaylist(List<MapEntry<int, VideoItem>> entries) {
+    if (entries.isEmpty) return;
+    final keepPlaying = item?.path;
+    final next = List<VideoItem>.from(playlist);
+    final seen = {for (final v in next) v.path};
+    for (final e in entries) {
+      if (!seen.add(e.value.path)) continue;
+      next.insert(e.key.clamp(0, next.length), e.value);
+    }
+    playlist = next;
+    if (keepPlaying != null) {
+      final i = playlist.indexWhere((v) => v.path == keepPlaying);
+      if (i >= 0) index = i;
+    }
+    onMutated?.call();
+  }
+
+  static void markDeleted(Iterable<String> paths) {
+    for (final path in paths) {
+      if (path.isEmpty) continue;
+      deletedPaths.add(path);
+    }
+    final current = item?.path;
+    final before = playlist.length;
+    playlist = [
+      for (final v in playlist)
+        if (v.path == current || !deletedPaths.contains(v.path)) v,
+    ];
+    if (playlist.length != before) {
+      if (current != null) {
+        final i = playlist.indexWhere((v) => v.path == current);
+        if (i >= 0) index = i;
+      } else if (index >= playlist.length) {
+        index = playlist.isEmpty ? 0 : playlist.length - 1;
+      }
+      onMutated?.call();
+    }
+  }
+
+  static void _dropDeletedExcept(String? keepPath) {
+    final before = playlist.length;
+    playlist = [
+      for (final v in playlist)
+        if (v.path == keepPath || !deletedPaths.contains(v.path)) v,
+    ];
+    if (keepPath != null) {
+      final i = playlist.indexWhere((v) => v.path == keepPath);
+      if (i >= 0) index = i;
+      else if (index >= playlist.length) {
+        index = playlist.isEmpty ? 0 : playlist.length - 1;
+      }
+    } else if (index >= playlist.length) {
+      index = playlist.isEmpty ? 0 : playlist.length - 1;
+    }
+    if (playlist.length != before) onMutated?.call();
+  }
+
+  static void pruneDeleted({String? keepPath}) {
+    final keep = keepPath ?? item?.path;
+    for (final v in List<VideoItem>.from(playlist)) {
+      if (v.path == keep) continue;
+      if (deletedPaths.contains(v.path)) continue;
+      try {
+        if (!File(v.path).existsSync()) deletedPaths.add(v.path);
+      } catch (_) {
+        deletedPaths.add(v.path);
+      }
+    }
+    _dropDeletedExcept(keep);
+  }
+
   static Future<void> skip(int delta, {bool fromEnd = false, bool fromError = false}) async {
     if (_busy) {
       if (!fromEnd && !fromError) _queuedDelta += delta;
@@ -437,7 +613,12 @@ class PlaybackSession {
     } else {
       _failStreak = 0;
     }
+    final leaving = item?.path;
     final ok = await swapTo(list[next], list: list, at: next);
+    if (ok && leaving != null && deletedPaths.contains(leaving)) {
+      _dropDeletedExcept(item?.path);
+      onMutated?.call();
+    }
     if (!ok && list.length > 1 && _failStreak < list.length) {
       await skip(1, fromError: true);
     }
@@ -448,6 +629,11 @@ class PlaybackSession {
 
   static Future<bool> swapTo(VideoItem next, {required List<VideoItem> list, required int at, bool forceSoftware = false}) async {
     if (_busy) return false;
+    final leaving = item?.path;
+    if (isMissingSource(next.path) && next.path != item?.path) {
+      markDeleted([next.path]);
+      return false;
+    }
     _busy = true;
     _endedLatch = true;
     final existing = controller;
@@ -470,19 +656,29 @@ class PlaybackSession {
       await AndroidBridge.requestAudioFocus();
       controller = engine;
       item = next;
-      playlist = List<VideoItem>.from(list);
-      index = at;
+      playlist = [
+        for (final v in list)
+          if (v.path == next.path || !deletedPaths.contains(v.path)) v,
+      ];
+      final at2 = playlist.indexWhere((v) => v.path == next.path);
+      index = at2 >= 0 ? at2 : 0;
       keepAlive = true;
       _failStreak = 0;
       _listen();
       await engine.play();
       _endedLatch = false;
+      pruneDeleted(keepPath: next.path);
       onMutated?.call();
       await AndroidBridge.preparePreview(next.path);
       await applyOutput(engine, next);
       return true;
     } catch (e, s) {
-      CrashLog.record('PLAY', '$e', s);
+      if (isMissingOpenError(e) || isMissingSource(next.path)) {
+        markDeleted([next.path]);
+        await CrashLog.breadcrumb('Open skipped missing ${next.path}: $e');
+      } else {
+        CrashLog.record('PLAY', '$e', s);
+      }
       if (created != null) {
         try {
           await created.close();

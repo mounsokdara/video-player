@@ -12,6 +12,7 @@ class AppSettings {
   int seedColor = 0xFF38618D;
   bool dynamicColor = false;
   PlaylistUiStyle playlistStyle = PlaylistUiStyle.sheet;
+  MiniPlayerStyle miniStyle = MiniPlayerStyle.floating;
 
   bool rememberPlayback = true;
   bool confirmDelete = true;
@@ -35,6 +36,7 @@ class AppSettings {
   bool inAppMiniplayer = true;
   bool rememberBackgroundPlay = false;
   bool backgroundPlay = false;
+  bool forceAlwaysPlay = false;
   bool rememberAspect = true;
   AspectMode aspect = AspectMode.fit;
   bool resumePlayback = true;
@@ -78,6 +80,7 @@ class AppSettings {
   bool alwaysHideNavBar = false;
   bool developerEnabled = false;
   bool debugLog = false;
+  bool consoleLogCrashes = true;
   bool videoLogOverlay = false;
   bool videoLogShowState = true;
   bool videoLogShowMedia = true;
@@ -195,6 +198,7 @@ class AppSettings {
     themeMode = ThemeModePref.values[(p.getInt('themeMode') ?? 0).clamp(0, ThemeModePref.values.length - 1)];
     seedColor = p.getInt('seedColor') ?? 0xFF38618D;
     dynamicColor = p.getBool('dynamicColor') ?? false;
+    miniStyle = MiniPlayerStyle.values[(p.getInt('miniStyle') ?? 0).clamp(0, MiniPlayerStyle.values.length - 1)];
     playlistStyle = PlaylistUiStyle.values[(p.getInt('playlistStyle') ?? 0).clamp(0, PlaylistUiStyle.values.length - 1)];
     rememberPlayback = p.getBool('rememberPlayback') ?? true;
     confirmDelete = p.getBool('confirmDelete') ?? true;
@@ -232,6 +236,7 @@ class AppSettings {
     }
     rememberBackgroundPlay = p.getBool('rememberBackgroundPlay') ?? false;
     backgroundPlay = p.getBool('backgroundPlay') ?? false;
+    forceAlwaysPlay = p.getBool('forceAlwaysPlay') ?? false;
     rememberAspect = p.getBool('rememberAspect') ?? true;
     aspect = AspectMode.values[(p.getInt('aspect') ?? 0).clamp(0, AspectMode.values.length - 1)];
     resumePlayback = p.getBool('resumePlayback') ?? true;
@@ -272,6 +277,7 @@ class AppSettings {
     alwaysHideNavBar = p.getBool('alwaysHideNavBar') ?? false;
     developerEnabled = p.getBool('developerEnabled') ?? false;
     debugLog = p.getBool('debugLog') ?? false;
+    consoleLogCrashes = p.getBool('consoleLogCrashes') ?? true;
     videoLogOverlay = p.getBool('videoLogOverlay') ?? false;
     videoLogShowState = p.getBool('videoLogShowState') ?? true;
     videoLogShowMedia = p.getBool('videoLogShowMedia') ?? true;
@@ -381,6 +387,7 @@ class AppSettings {
     await p.setInt('seedColor', seedColor);
     await p.setBool('dynamicColor', dynamicColor);
     await p.setInt('playlistStyle', playlistStyle.index);
+    await p.setInt('miniStyle', miniStyle.index);
     await p.setBool('rememberPlayback', rememberPlayback);
     await p.setBool('confirmDelete', confirmDelete);
     await p.setBool('scanOnStart', scanOnStart);
@@ -400,6 +407,7 @@ class AppSettings {
     await p.setBool('inAppMiniplayer', inAppMiniplayer);
     await p.setBool('rememberBackgroundPlay', rememberBackgroundPlay);
     await p.setBool('backgroundPlay', backgroundPlay);
+    await p.setBool('forceAlwaysPlay', forceAlwaysPlay);
     await p.setBool('rememberAspect', rememberAspect);
     await p.setInt('aspect', aspect.index);
     await p.setBool('resumePlayback', resumePlayback);
@@ -440,6 +448,7 @@ class AppSettings {
     await p.setBool('alwaysHideNavBar', alwaysHideNavBar);
     await p.setBool('developerEnabled', developerEnabled);
     await p.setBool('debugLog', debugLog);
+    await p.setBool('consoleLogCrashes', consoleLogCrashes);
     await p.setBool('videoLogOverlay', videoLogOverlay);
     await p.setBool('videoLogShowState', videoLogShowState);
     await p.setBool('videoLogShowMedia', videoLogShowMedia);

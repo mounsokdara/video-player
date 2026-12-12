@@ -9,8 +9,6 @@ import 'package:video_player_app/library/library.dart';
 import 'package:video_player_app/main.dart' show library;
 import 'package:video_player_app/native/android_bridge.dart';
 
-/// What a row in the Folders list is. Every per-kind difference (labels, icon,
-/// what a tap does) lives here and in [Entry], not in the list widgets.
 enum EntryKind { folder, video, other }
 
 extension EntryKindInfo on EntryKind {
@@ -27,7 +25,6 @@ extension EntryKindInfo on EntryKind {
       };
 }
 
-/// One file-system row (folder, video or any other file) described in one place.
 class Entry {
   Entry(this.fs, {required this.parent});
 
@@ -47,8 +44,6 @@ class Entry {
 
   late final int size = fs is File && (fs as File).existsSync() ? (fs as File).lengthSync() : 0;
 
-  /// Every file (video or not) is exposed as a [VideoItem] so selection, copy,
-  /// cut, share and delete treat all files the same way. Null for folders.
   late final VideoItem? item = isFolder ? null : _toItem();
 
   VideoItem _toItem() {
@@ -65,7 +60,6 @@ class Entry {
     );
   }
 
-  /// Key used in the selection set: the folder path, or the item id.
   String get selectionId => item?.id ?? path;
 
   String get subtitle => switch (kind) {
@@ -75,7 +69,6 @@ class Entry {
       };
 }
 
-/// Opens any file in another app (chooser). Shows a message if none can.
 Future<void> openInOtherApp(BuildContext context, String path) async {
   final ok = await AndroidBridge.openWithOtherApp(path);
   if (!ok && context.mounted) {

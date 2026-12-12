@@ -1,5 +1,6 @@
-import 'package:flutter/foundation.dart' show LicenseRegistry;
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/about/about_widgets.dart';
@@ -12,16 +13,49 @@ class _Pkg {
 
 Future<List<_Pkg>> _loadPackages() async {
   final map = <String, _Pkg>{};
-  await for (final entry in LicenseRegistry.licenses) {
-    final text = entry.paragraphs
-        .map((p) => '${p.indent > 0 ? '    ' * p.indent : ''}${p.text}')
-        .join('\n\n')
-        .trim();
-    if (text.isEmpty) continue;
-    for (final name in entry.packages) {
-      map.putIfAbsent(name, () => _Pkg(name)).texts.add(text);
-    }
+
+  void add(String name, String text) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    map.putIfAbsent(name, () => _Pkg(name)).texts.add(t);
   }
+
+  try {
+    await for (final entry in LicenseRegistry.licenses) {
+      final text = entry.paragraphs
+          .map((p) => '${p.indent > 0 ? '    ' * p.indent : ''}${p.text}')
+          .join('\n\n')
+          .trim();
+      if (text.isEmpty) continue;
+      for (final name in entry.packages) {
+        add(name, text);
+      }
+    }
+  } catch (_) {
+  }
+
+  if (!map.containsKey('FFmpeg (libavcodec, libavutil)')) {
+    try {
+      final text = await rootBundle.loadString('assets/licenses/LGPL-2.1.txt');
+      add(
+        'FFmpeg (libavcodec, libavutil)',
+        'FFmpeg is used only as a decode-only software video decoder (HEVC and H.264), built from '
+        'the unmodified upstream source (tag n7.1, https://github.com/FFmpeg/FFmpeg) with the build '
+        'script scripts/build_ffmpeg.sh in this project. It is licensed under the GNU Lesser General '
+        'Public License, version 2.1 or later, reproduced below. FFmpeg is a trademark of Fabrice Bellard.\n\n$text',
+      );
+    } catch (_) {}
+  }
+
+  if (!map.keys.any((k) => k.toLowerCase().contains('flutter'))) {
+    add(
+      'Flutter',
+      'This app is built with Flutter (https://flutter.dev). Flutter and Dart are open-source '
+      'projects of the Flutter Authors / Google. See https://github.com/flutter/flutter/blob/master/LICENSE '
+      'for the Flutter license text shipped with the SDK used to compile this build.',
+    );
+  }
+
   final list = map.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   return list;
 }
@@ -54,7 +88,8 @@ class _LicensesPageState extends State<LicensesPage> {
                 Text('${AboutInfo.name} ${AboutInfo.displayVersionWithCpu}',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text('Created by ${AboutInfo.author}.', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                Text('${AboutInfo.channelName} build · Created by ${AboutInfo.author}.',
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
               ]),
             ),
           ),
@@ -116,14 +151,15 @@ class _LicenseDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    final body = pkg.texts.join('\n\n${'-' * 24}\n\n');
     return Scaffold(
       appBar: AppBar(title: Text(pkg.name)),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 24),
-        child: SelectableText(
-          pkg.texts.join('\n\n--------\n\n'),
-          style: const TextStyle(fontSize: 12.5, height: 1.4, fontFamily: 'monospace'),
+      body: SelectionArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, bottom + 24),
+          child: Text(body, style: TextStyle(fontSize: 13, height: 1.35, color: cs.onSurface)),
         ),
       ),
     );

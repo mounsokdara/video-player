@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'package:video_player_app/native/android_bridge.dart';
+import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/library/file_transfer.dart';
 import 'package:video_player_app/settings/settings.dart';
@@ -60,6 +61,9 @@ class LibraryService {
         ? List<String>.from(clipPaths)
         : (clipPath == null || clipPath!.isEmpty ? <String>[] : [clipPath!]);
     if (sources.isEmpty) return PasteResult()..failed = 1;
+    if (!await dirIsWritable(dir)) {
+      return PasteResult()..failed = sources.length;
+    }
     final res = await transferAll(sources, dir, job ?? PasteJob(cut: clipCut));
 
     for (final (from, to) in res.moved) {
@@ -116,14 +120,22 @@ class LibraryService {
   Future<bool> requireAllFilesForOperation() async {
     allFiles = await AndroidBridge.hasAllFilesAccess();
     if (allFiles) return true;
-    await AndroidBridge.requestAllFilesAccess();
+    await _askAllFiles();
     allFiles = await AndroidBridge.hasAllFilesAccess();
     return allFiles;
   }
 
   Future<void> ensureAllFiles() async {
     allFiles = await AndroidBridge.hasAllFilesAccess();
-    if (!allFiles) await AndroidBridge.requestAllFilesAccess();
+    if (!allFiles) await _askAllFiles();
+  }
+
+  Future<void> _askAllFiles() async {
+    if (await AndroidBridge.sdkInt() < 30) {
+      await Permission.storage.request();
+    } else {
+      await AndroidBridge.requestAllFilesAccess();
+    }
   }
 
   Future<void> scan() async {
@@ -481,12 +493,17 @@ class LibraryService {
       leftover = leftover.where((v) => File(v.path).existsSync()).toList();
     }
     var ok = leftover.isEmpty;
+    final removed = <String>[];
     for (final v in items) {
       if (!File(v.path).existsSync()) {
         videos.removeWhere((x) => x.id == v.id || x.path == v.path);
+        removed.add(v.path);
       } else {
         ok = false;
       }
+    }
+    if (removed.isNotEmpty) {
+      PlaybackSession.markDeleted(removed);
     }
     _rebuildFolders();
     return ok;
@@ -547,6 +564,11 @@ class LibraryService {
     if (!isAppDataPath(path) && !await requireAllFilesForOperation()) return false;
     final ok = await AndroidBridge.deletePath(path);
     videos.removeWhere((v) => v.path == path || v.path.startsWith('$path/'));
+    final gone = [
+      for (final v in PlaybackSession.playlist)
+        if ((v.path == path || v.path.startsWith('$path/')) && !File(v.path).existsSync()) v.path,
+    ];
+    if (gone.isNotEmpty) PlaybackSession.markDeleted(gone);
     _rebuildFolders();
     return ok;
   }
@@ -562,7 +584,6 @@ class LibraryService {
         if (ad != bd) return ad ? -1 : 1;
         return p.basename(a.path).toLowerCase().compareTo(p.basename(b.path).toLowerCase());
       });
-      // App data is not media: show everything in it regardless of the media filters.
       final all = isAppDataPath(path);
       return ents.where((e) {
         final name = p.basename(e.path);
@@ -581,7 +602,6 @@ class LibraryService {
   }
 }
 
-/// The app's own data folder (parent of its cache dir), shown as a root in the Folders tab.
 String? appDataPath;
 
 final Future<String?> appDataRoot = _loadAppDataRoot();

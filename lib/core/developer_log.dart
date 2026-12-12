@@ -16,6 +16,15 @@ class DeveloperLog {
     unawaited(AndroidBridge.debugLog(line));
   }
 
+  static void appendCrash(String report) {
+    if (!appSettings.consoleLogCrashes) return;
+    final line = report.trim();
+    if (line.isEmpty) return;
+    lines.add(line);
+    if (lines.length > _max) lines.removeAt(0);
+    unawaited(AndroidBridge.debugLog(line));
+  }
+
   static void player(String msg) {
     if (!appSettings.logPlayerEvents) return;
     append('[PLAYER] $msg');

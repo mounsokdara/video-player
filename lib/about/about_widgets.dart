@@ -106,7 +106,7 @@ class AboutGroup extends StatelessWidget {
                         Text(items[i].title, style: const TextStyle(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 3),
                         Text(items[i].subtitle,
-                            style: TextStyle(fontSize: 12, color: items[i].link ? linkColor : cs.onSurfaceVariant)),
+                            style: TextStyle(fontSize: 12, height: 1.25, color: items[i].link ? linkColor : cs.onSurfaceVariant)),
                       ]),
                     ),
                     if (items[i].chevron && items[i].onTap != null) Icon(Icons.chevron_right, color: cs.onSurfaceVariant),

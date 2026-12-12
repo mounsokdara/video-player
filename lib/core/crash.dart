@@ -109,6 +109,7 @@ class CrashLog {
     if (extra != null && extra.trim().isNotEmpty) buf.writeln(extra.trim());
     reports.add(buf.toString().trim());
     if (reports.length > _max) reports.removeAt(0);
+    DeveloperLog.appendCrash(buf.toString().trim());
     DeveloperLog.append('$kind $message');
     const autoShow = {
       'PLAY',
@@ -184,7 +185,7 @@ class CrashLog {
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: log));
                   if (c.mounted) {
-                    SlideSnackBar.show(c, message: 'Copied. Paste it in chat.', behavior: SnackBarBehavior.floating);
+                    SlideSnackBar.show(c, message: 'Copied', behavior: SnackBarBehavior.floating);
                   }
                 },
                 child: const Text('Copy'),

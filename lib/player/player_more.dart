@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player_app/accessibility/live_caption/caption_files.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/core/models.dart';
+import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/settings/settings.dart';
 
 IconData playerActionIcon(String id) => switch (id) {
@@ -98,6 +99,10 @@ Future<void> showPlayerMoreSheet({
               children: [
                 ListTile(
                   title: Text('More', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: scheme.onSurface)),
+                  subtitle: Text(
+                    'v${AboutInfo.displayVersionWithCode} · ${AboutInfo.channelName}',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
                 ),
                 ListTile(
                   leading: Icon(Icons.dashboard_customize_outlined, color: scheme.onSurface),
@@ -194,7 +199,6 @@ Future<void> showPlayerMoreSheet({
     ),
   );
 }
-
 
 class _SplitActionTile extends StatelessWidget {
   const _SplitActionTile({

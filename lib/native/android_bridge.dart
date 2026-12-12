@@ -46,9 +46,32 @@ class AndroidBridge {
     return _captionEvents!;
   }
 
+  static Future<String> launchState() async {
+    try {
+      return await _ch.invokeMethod<String>('launchState') ?? 'launcher';
+    } catch (_) {
+      return 'launcher';
+    }
+  }
+
+  static Future<void> finishViewer() async {
+    try {
+      await _ch.invokeMethod<bool>('finishViewer');
+    } catch (_) {}
+  }
+
   static Future<bool> openWithOtherApp(String path) async {
     try {
       return await _ch.invokeMethod<bool>('openWithOtherApp', {'path': path}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> sharePaths(List<String> paths) async {
+    if (paths.isEmpty) return false;
+    try {
+      return await _ch.invokeMethod<bool>('sharePaths', {'paths': paths}) ?? false;
     } catch (_) {
       return false;
     }
@@ -109,6 +132,14 @@ class AndroidBridge {
   static Future<bool> hasAllFilesAccess() async {
     try {
       return await _ch.invokeMethod<bool>('hasAllFilesAccess') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openFolderAccess(String path) async {
+    try {
+      return await _ch.invokeMethod<bool>('openFolderAccess', {'path': path}) ?? false;
     } catch (_) {
       return false;
     }
@@ -301,6 +332,34 @@ class AndroidBridge {
     } catch (_) {}
   }
 
+  static Future<void> setForceAlwaysPlay(bool on) async {
+    try {
+      await _ch.invokeMethod('setForceAlwaysPlay', {'on': on});
+    } catch (_) {}
+  }
+
+  static Future<void> showTransferNotification({
+    required String title,
+    required String text,
+    required int progress,
+    required int max,
+  }) async {
+    try {
+      await _ch.invokeMethod('showTransferNotification', {
+        'title': title,
+        'text': text,
+        'progress': progress,
+        'max': max,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> cancelTransferNotification() async {
+    try {
+      await _ch.invokeMethod('cancelTransferNotification');
+    } catch (_) {}
+  }
+
   static Future<void> setStereoVolume(double left, double right) async {
     try {
       await _ch.invokeMethod('setStereoVolume', {
@@ -412,9 +471,26 @@ class AndroidBridge {
     return null;
   }
 
-  static Future<String?> pendingOpen() async {
+  static Future<Map<String, String>?> pendingOpen() async {
     try {
-      return await _ch.invokeMethod<String>('pendingOpen');
+      final raw = await _ch.invokeMethod('pendingOpen');
+      if (raw is Map) {
+        final path = raw['path']?.toString();
+        if (path == null || path.isEmpty) return null;
+        final name = raw['name']?.toString();
+        return {
+          'path': path,
+          if (name != null && name.isNotEmpty) 'name': name,
+        };
+      }
+      if (raw is String && raw.isNotEmpty) return {'path': raw};
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<String?> displayName(String path) async {
+    try {
+      return await _ch.invokeMethod<String>('displayName', {'path': path});
     } catch (_) {
       return null;
     }

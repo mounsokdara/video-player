@@ -7,11 +7,14 @@ import 'package:path/path.dart' as pth;
 import 'package:share_plus/share_plus.dart';
 
 import 'package:video_player_app/core/slide_snackbar.dart';
+import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/core/insets.dart';
+import 'package:video_player_app/library/delete_progress.dart';
 import 'package:video_player_app/library/library.dart';
 import 'package:video_player_app/main.dart';
 import 'package:video_player_app/core/models.dart';
+import 'package:video_player_app/playback/session.dart';
 
 class VideoThumb extends StatefulWidget {
   const VideoThumb({super.key, required this.item, this.radius = 12});
@@ -85,6 +88,23 @@ void showAllFilesFailed(BuildContext context, String action) {
   SlideSnackBar.show(context, message: 'Failed to $action. Make sure you have all file access Enabled', behavior: SnackBarBehavior.floating);
 }
 
+Future<void> showAccessFailed(BuildContext context, String action, String path) async {
+  final granted = await AndroidBridge.hasAllFilesAccess();
+  if (!context.mounted) return;
+  if (!granted) {
+    showAllFilesFailed(context, action);
+    return;
+  }
+  SlideSnackBar.show(
+    context,
+    message: 'There are no permissions to access the $path. If you think this file is not a system directory click here to allow access',
+    behavior: SnackBarBehavior.floating,
+    actionLabel: 'Allow',
+    onActionPressed: () => AndroidBridge.openFolderAccess(path),
+    duration: const Duration(seconds: 8),
+  );
+}
+
 class LibraryRefresh extends StatefulWidget {
   const LibraryRefresh({
     super.key,
@@ -101,7 +121,6 @@ class LibraryRefresh extends StatefulWidget {
 
   static final List<_LibraryRefreshState> _live = [];
 
-  /// Pulls the newest on-screen refresh indicator down by itself, same as a finger pull.
   static Future<void> pullDown() async {
     if (_live.isEmpty) return;
     await _live.last._indicator.currentState?.show();
@@ -346,9 +365,7 @@ Future<void> showItemsMenu(
   if (items.isEmpty && folders.isEmpty && files.isEmpty) return;
   final scheme = Theme.of(context).colorScheme;
   bool inFolder(String path) => folders.any((f) => path.startsWith('$f/'));
-  // Videos picked on their own (not already covered by a picked folder).
   final direct = items.where((e) => !inFolder(e.path)).toList();
-  // Every video the action reaches: the picked videos plus all videos inside the picked folders.
   final seen = <String>{};
   final all = <VideoItem>[
     ...items,
@@ -358,7 +375,7 @@ Future<void> showItemsMenu(
   final single = total == 1;
   final many = !single;
   final hasVideos = all.isNotEmpty;
-  void noVideos() => ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('No videos in the selection')));
+  void noVideos() => SlideSnackBar.show(context, message: 'No videos in the selection', behavior: SnackBarBehavior.floating);
   final size = all.fold<int>(0, (n, v) => n + v.size);
   final entryPaths = [...folders, ...files, ...direct.map((e) => e.path)];
   final firstPath = folders.isNotEmpty ? folders.first : (files.isNotEmpty ? files.first : direct.first.path);
@@ -374,7 +391,6 @@ Future<void> showItemsMenu(
   final playLabel = many ? 'Play queue selected' : (folders.isNotEmpty ? 'Play queue' : 'Play');
   final allBookmarked = hasVideos && all.every((e) => e.bookmarked || appSettings.bookmarks.contains(e.path));
   final allPinned = hasVideos && all.every((e) => appSettings.pinned.contains(e.path));
-  // One standard menu for every long press (single item, folder, or multi-select): every action is always listed.
   await showAppSheet<void>(
     context: context,
     children: (ctx) => [
@@ -400,13 +416,64 @@ Future<void> showItemsMenu(
           onDone?.call();
         },
       ),
+      if (hasVideos && (PlaybackSession.item != null || PlaybackSession.playlist.isNotEmpty)) ...[
+        if (all.every((v) => PlaybackSession.isInPlaylist(v.path)))
+          ListTile(
+            leading: const Icon(Icons.playlist_remove),
+            title: Text(all.length == 1 ? 'Remove from playlist' : 'Remove from playlist'),
+            onTap: () {
+              Navigator.pop(ctx);
+              final paths = [for (final v in all) v.path];
+              final snapshot = List<VideoItem>.from(PlaybackSession.playlist);
+              PlaybackSession.removeFromPlaylist(paths);
+              final removed = PlaybackSession.removedSince(snapshot);
+              final n = removed.length;
+              if (context.mounted) {
+                SlideSnackBar.show(
+                  context,
+                  message: n > 0 ? 'Removed $n from playlist' : 'Nothing to remove',
+                  behavior: SnackBarBehavior.floating,
+                  actionLabel: n > 0 ? 'Undo' : null,
+                  duration: const Duration(seconds: 5),
+                  onActionPressed: n > 0
+                      ? () {
+                          PlaybackSession.restoreToPlaylist(removed);
+                          onChanged();
+                        }
+                      : null,
+                );
+              }
+              onChanged();
+            },
+          )
+        else
+          ListTile(
+            leading: const Icon(Icons.playlist_add),
+            title: const Text('Add to current playlist'),
+            onTap: () {
+              Navigator.pop(ctx);
+              if (!hasVideos) return noVideos();
+              final before = PlaybackSession.playlist.length;
+              PlaybackSession.appendToPlaylist(all);
+              final n = PlaybackSession.playlist.length - before;
+              if (context.mounted) {
+                SlideSnackBar.show(
+                  context,
+                  message: n > 0 ? 'Added $n to playlist' : 'Already in playlist',
+                  behavior: SnackBarBehavior.floating,
+                );
+              }
+              onChanged();
+            },
+          ),
+      ],
       ListTile(
         leading: const Icon(Icons.drive_file_rename_outline),
         title: const Text('Rename'),
         onTap: () async {
           Navigator.pop(ctx);
           if (!(allowRename && single)) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Select one item to rename')));
+            SlideSnackBar.show(context, message: 'Select one item to rename', behavior: SnackBarBehavior.floating);
             return;
           }
           await Future<void>.delayed(const Duration(milliseconds: 160));
@@ -454,7 +521,7 @@ Future<void> showItemsMenu(
         onTap: () async {
           Navigator.pop(ctx);
           if (!hasVideos) return noVideos();
-          await SharePlus.instance.share(ShareParams(files: all.map((e) => XFile(e.path)).toList()));
+          await AndroidBridge.sharePaths(all.map((e) => e.path).toList());
           onDone?.call();
         },
       ),
@@ -516,13 +583,18 @@ Future<void> showItemsMenu(
               : (single ? title : 'This cannot be undone.');
           final ok = !appSettings.confirmDelete ||
               await confirm(context, single && folders.isEmpty && files.isEmpty ? 'Delete this video?' : 'Delete $what?', detail);
-          if (ok != true) return;
-          var done = true;
-          for (final path in [...folders, ...files]) {
-            if (!await library.deletePath(path)) done = false;
+          if (ok != true || !context.mounted) return;
+          final done = await deleteWithProgress(context, paths: [...folders, ...files], videos: direct);
+          if (!context.mounted) return;
+          if (!done) {
+            showAllFilesFailed(context, 'Delete');
+          } else {
+            SlideSnackBar.show(
+              context,
+              message: 'Deleted $what',
+              behavior: SnackBarBehavior.floating,
+            );
           }
-          if (direct.isNotEmpty && !await library.deleteVideos(direct)) done = false;
-          if (!done && context.mounted) showAllFilesFailed(context, 'Delete');
           onChanged();
         },
       ),
@@ -554,11 +626,12 @@ Future<void> showItemsMenu(
   );
 }
 Future<void> showProperties(BuildContext context, VideoItem item) async {
+  final isContent = item.path.startsWith('content:');
   final file = File(item.path);
-  final exists = file.existsSync();
-  final stat = exists ? await file.stat() : null;
+  final exists = isContent || file.existsSync();
+  final stat = (!isContent && file.existsSync()) ? await file.stat() : null;
   var size = item.size;
-  if (exists) {
+  if (!isContent && file.existsSync()) {
     try {
       final n = file.lengthSync();
       if (n > 0) size = n;
@@ -567,12 +640,16 @@ Future<void> showProperties(BuildContext context, VideoItem item) async {
   if (size <= 0) size = await AndroidBridge.fileSize(item.path);
   final info = await AndroidBridge.mediaInfo(item.path);
   if (!context.mounted) return;
+  final infoSize = (info?['size'] as num?)?.toInt();
+  if (infoSize != null && infoSize > 0) size = infoSize;
   final fps = (info?['fps'] as num?)?.toDouble() ?? item.fps;
   final bitrate = (info?['bitrate'] as num?)?.toInt() ?? item.bitrate;
   final frames = (info?['frameCount'] as num?)?.toInt() ?? item.frameCount;
   final width = (info?['width'] as num?)?.toInt() ?? item.width;
   final height = (info?['height'] as num?)?.toInt() ?? item.height;
   final durationMs = (info?['durationMs'] as num?)?.toInt();
+  final displayName = (info?['displayName'] as String?)?.trim();
+  final title = (displayName != null && displayName.isNotEmpty) ? displayName : item.title;
   String fpsLabel;
   if (fps == null || fps <= 0) {
     fpsLabel = '-';
@@ -581,21 +658,25 @@ Future<void> showProperties(BuildContext context, VideoItem item) async {
   } else {
     fpsLabel = '${fps.toStringAsFixed(2)} fps';
   }
+  final mime = item.mime ?? (info?['mime'] as String?) ?? (isContent ? 'video/*' : 'video/${item.extension}');
+  final container = item.extension.isNotEmpty
+      ? item.extension.toUpperCase()
+      : (mime.contains('/') ? mime.split('/').last.toUpperCase() : '-');
   final rows = <(String, String)>[
-    ('Name', item.title),
+    ('Name', title),
     ('Path', item.path),
-    ('Folder', item.folder),
-    ('Size', '${formatBytes(size)}  ($size bytes)'),
-    ('Duration', durationMs != null ? formatDuration(Duration(milliseconds: durationMs)) : formatDuration(item.duration)),
+    ('Folder', isContent ? 'Opened from another app' : item.folder),
+    ('Size', size > 0 ? '${formatBytes(size)}  ($size bytes)' : '-'),
+    ('Duration', durationMs != null && durationMs > 0 ? formatDuration(Duration(milliseconds: durationMs)) : formatDuration(item.duration)),
     ('Resolution', width > 0 && height > 0 ? '$width×$height' : item.resolutionLabel),
-    ('Width', '$width px'),
-    ('Height', '$height px'),
+    ('Width', width > 0 ? '$width px' : '-'),
+    ('Height', height > 0 ? '$height px' : '-'),
     ('Frame rate', fpsLabel),
     ('Frame count', frames != null && frames > 0 ? '$frames' : '-'),
     ('Bitrate', bitrate != null && bitrate > 0 ? '${(bitrate / 1000).toStringAsFixed(0)} kbps' : '-'),
     ('Aspect', width > 0 && height > 0 ? (width / height).toStringAsFixed(4) : '-'),
-    ('Container', item.extension.toUpperCase()),
-    ('MIME', item.mime ?? (info?['mime'] as String?) ?? 'video/${item.extension}'),
+    ('Container', container),
+    ('MIME', mime),
     ('Created', item.created != null ? DateFormat.yMMMMd().add_Hms().format(item.created!) : '-'),
     ('Modified', DateFormat.yMMMMd().add_Hms().format(stat?.modified ?? item.modified)),
     ('Accessed', stat != null ? DateFormat.yMMMMd().add_Hms().format(stat.accessed) : '-'),
@@ -603,8 +684,16 @@ Future<void> showProperties(BuildContext context, VideoItem item) async {
     ('Exists', exists ? 'Yes' : 'Missing'),
     ('Readable', exists ? 'Yes' : 'No'),
     ('Bookmarked', item.bookmarked ? 'Yes' : 'No'),
+    ('App', '${AboutInfo.name} v${AboutInfo.displayVersionWithCode}'),
+    ('Build', AboutInfo.channelName),
     ('Resume', '${(item.progress * 100).toStringAsFixed(1)}%'),
-    ('Storage', item.path.contains('usb') ? 'USB / OTG' : item.path.contains('sdcard') || item.path.contains('/storage/') && !item.path.contains('emulated') ? 'SD card / volume' : 'Internal'),
+    ('Storage', isContent
+        ? 'Content provider (shared)'
+        : item.path.contains('usb')
+            ? 'USB / OTG'
+            : item.path.contains('sdcard') || item.path.contains('/storage/') && !item.path.contains('emulated')
+                ? 'SD card / volume'
+                : 'Internal'),
   ];
   await showAppSheet<void>(
     context: context,

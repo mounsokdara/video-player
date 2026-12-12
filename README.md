@@ -71,9 +71,14 @@ Local-only Material 3 Android player. Playback uses its own engine (Android Medi
 
 ## Mini player background
 
-- In-app mini player scales to the screen, 16:9 landscape or 9:16 portrait
-- Stays inside the content area: clear of the bottom navigation bar and the side rail, with an even 16 px margin
-- Narrow card shows only previous / play / next, evenly spaced
+- Mini player and full player are one card with one video frame: tap to grow it to full screen, minimize to shrink it back, both with a spring scale animation
+- In-app mini player scales to the screen and follows the video's shape, limited to 9 by 19 at the narrowest and 18 by 9 at the widest. The card size is limited too. The width goes from 120 up to the screen width minus the edge padding, or 45% of a wide screen, and the whole card never takes more than half of the screen height, so in landscape it stays about the size of YouTube's mini player
+- Pill dock is a floating rounded pill with side margins above the navigation bar. The video fills it (cropped) under a dark gradient with title / channel and round play / pause and close buttons. It does not follow the finger, so slide up to open, slide down to dismiss, or tap to open. Touches during a transition are ignored. The bottom dock thumbnail has a locked size and the video is zoomed to fill it
+- Mini card can be dragged anywhere; it passes behind the bottom navigation bar and the side rail
+- Seven styles are Classic card (the original, title with previous / play / next), Title card (title, channel, play, close), Bottom dock, Pill dock, Tap overlay (tap shows expand, close, rewind, play, forward), Control card (rewind / play / forward strip) and Corner card (play and close on the corners). A narrow card keeps only evenly spaced buttons
+- Round buttons shrink while pressed
+- Playback progress line uses the theme (Material 3) colour
+- Settings preview draws the real card widgets
 - Pinch to resize, park to an edge, swipe down to close
 - Quick gestures disabled while minimized
 - Picture-in-picture

@@ -22,8 +22,6 @@ class _Cancelled implements Exception {
   const _Cancelled();
 }
 
-/// Downloads [url] inside the app and opens the system installer, no browser.
-/// Errors and the unknown-sources prompt are shown in a dialog with Try again.
 Future<void> downloadAndInstallApk(BuildContext context, String url) async {
   while (context.mounted) {
     final name = _fileName(url);

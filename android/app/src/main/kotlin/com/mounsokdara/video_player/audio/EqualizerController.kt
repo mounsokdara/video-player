@@ -1,38 +1,14 @@
 package com.mounsokdara.video_player
 
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
-import android.media.audiofx.Virtualizer
-import android.os.Handler
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import java.io.File
 
 class EqualizerController(
-    private val activity: FlutterActivity,
-    private val engine: () -> FlutterEngine?,
-    private val mainHandler: Handler,
-    private val breadcrumb: (String) -> Unit,
-    private val writeCrash: (String) -> Unit
+    activity: FlutterActivity,
+    private val engine: () -> FlutterEngine?
 ) {
-    private val tenBandHz = NativeConstants.TEN_BAND_HZ
-    private var tenBandLevels = IntArray(NativeConstants.EQ_BANDS)
-    private var equalizer: Equalizer? = null
-    private var bassBoostFx: BassBoost? = null
-    private var virtualizerFx: Virtualizer? = null
-    private var fxSession = 0
-    var blocked = false
-        private set
-
     init {
-        blocked = File(activity.filesDir, NativeConstants.FILE_EQ_DIRTY).exists()
-        if (blocked) {
-            try {
-                File(activity.filesDir, NativeConstants.FILE_EQ_DIRTY).delete()
-            } catch (_: Exception) {
-            }
-            breadcrumb("equalizer blocked after previous crash")
-        }
+        EqualizerHub.init(activity)
     }
 
     fun audioSessionId(): Int {
@@ -47,17 +23,9 @@ class EqualizerController(
         }
     }
 
+    /** Closing a screen must not switch the sound effect off, so this only frees it when no player is left. */
     fun release() {
-        try { equalizer?.enabled = false } catch (_: Throwable) {}
-        try { bassBoostFx?.enabled = false } catch (_: Throwable) {}
-        try { virtualizerFx?.enabled = false } catch (_: Throwable) {}
-        try { equalizer?.release() } catch (_: Throwable) {}
-        try { bassBoostFx?.release() } catch (_: Throwable) {}
-        try { virtualizerFx?.release() } catch (_: Throwable) {}
-        equalizer = null
-        bassBoostFx = null
-        virtualizerFx = null
-        fxSession = 0
+        EqualizerHub.releaseIfIdle()
     }
 
     fun apply(
@@ -67,107 +35,8 @@ class EqualizerController(
         bass: Int,
         surroundOn: Boolean,
         surround: Int,
-        retry: Boolean = true
     ) {
-        for (i in 0 until minOf(NativeConstants.EQ_BANDS, bands.size)) tenBandLevels[i] = bands[i]
-        applyEq(enabled, bands, bassOn, bass, surroundOn, surround)
-        if (retry && enabled && equalizer == null && !blocked) {
-            mainHandler.postDelayed({
-                applyEq(enabled, bands, bassOn, bass, surroundOn, surround)
-            }, NativeConstants.EQ_RETRY_MS)
-        }
-    }
-
-    private fun ensureFx(session: Int): Boolean {
-        if (blocked || session <= 0) return false
-        if (equalizer != null && fxSession == session) return true
-        release()
-        val dirty = File(activity.filesDir, NativeConstants.FILE_EQ_DIRTY)
-        return try {
-            dirty.writeText("eq")
-            val eq = Equalizer(0, session)
-            equalizer = eq
-            fxSession = session
-            try {
-                bassBoostFx = BassBoost(0, session)
-            } catch (_: Throwable) {
-            }
-            try {
-                virtualizerFx = Virtualizer(0, session)
-            } catch (_: Throwable) {
-            }
-            dirty.delete()
-            breadcrumb("equalizer attached session=$session bands=${eq.numberOfBands}")
-            true
-        } catch (t: Throwable) {
-            blocked = true
-            try { dirty.delete() } catch (_: Exception) {}
-            release()
-            writeCrash("equalizer attach: ${t.message}\n${android.util.Log.getStackTraceString(t)}")
-            false
-        }
-    }
-
-    private fun interpolateBand(hz: Int, bands: List<Int>): Int {
-        if (bands.isEmpty()) return 0
-        val last = minOf(bands.size, tenBandHz.size) - 1
-        if (last < 0) return 0
-        if (hz <= tenBandHz[0]) return bands[0]
-        if (hz >= tenBandHz[last]) return bands[last]
-        for (i in 0 until last) {
-            val a = tenBandHz[i]
-            val b = tenBandHz[i + 1]
-            if (hz in a..b) {
-                val t = (hz - a).toFloat() / (b - a).coerceAtLeast(1).toFloat()
-                val va = bands[i]
-                val vb = bands[i + 1]
-                return (va + (vb - va) * t).toInt()
-            }
-        }
-        return 0
-    }
-
-    private fun applyEq(
-        enabled: Boolean,
-        bands: List<Int>,
-        bassOn: Boolean,
-        bass: Int,
-        surroundOn: Boolean,
-        surround: Int
-    ) {
-        if (!enabled) {
-            try { equalizer?.enabled = false } catch (_: Throwable) {}
-            try { bassBoostFx?.enabled = false } catch (_: Throwable) {}
-            try { virtualizerFx?.enabled = false } catch (_: Throwable) {}
-            return
-        }
-        val session = audioSessionId()
-        if (!ensureFx(session)) return
-        val eq = equalizer ?: return
-        try {
-            eq.enabled = true
-            val n = eq.numberOfBands.toInt()
-            val range = eq.bandLevelRange
-            val min = range[0].toInt()
-            val max = range[1].toInt()
-            for (i in 0 until n) {
-                val hz = eq.getCenterFreq(i.toShort()) / 1000
-                val milli = interpolateBand(hz, bands).coerceIn(min, max)
-                eq.setBandLevel(i.toShort(), milli.toShort())
-            }
-        } catch (t: Throwable) {
-            breadcrumb("eq bands: ${t.message}")
-        }
-        try {
-            bassBoostFx?.setStrength(bass.coerceIn(0, NativeConstants.BASS_MAX).toShort())
-            bassBoostFx?.enabled = bassOn
-        } catch (_: Throwable) {
-        }
-        try {
-            virtualizerFx?.setStrength(surround.coerceIn(0, NativeConstants.BASS_MAX).toShort())
-            virtualizerFx?.enabled = surroundOn
-        } catch (_: Throwable) {
-        }
+        EqualizerHub.apply(enabled, bands, bassOn, bass, surroundOn, surround, audioSessionId())
     }
 
     fun setStereoVolume(left: Float, right: Float) {

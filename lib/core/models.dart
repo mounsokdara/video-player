@@ -62,6 +62,25 @@ enum ThemeModePref { system, light, dark }
 
 enum PlaylistUiStyle { sheet, youtube }
 
+enum MiniPlayerStyle {
+  floating,
+  docked,
+  pillDock,
+  tapOverlay,
+  controlCard,
+  cornerCard,
+  classicCard,
+}
+
+extension MiniPlayerStyleX on MiniPlayerStyle {
+  bool get isDockFamily => this == MiniPlayerStyle.docked || this == MiniPlayerStyle.pillDock;
+  bool get isFloatingFamily => !isDockFamily;
+  bool get hasFooter =>
+      this == MiniPlayerStyle.floating ||
+      this == MiniPlayerStyle.controlCard ||
+      this == MiniPlayerStyle.classicCard;
+}
+
 class VideoItem {
   VideoItem({
     required this.id,

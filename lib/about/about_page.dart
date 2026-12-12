@@ -97,7 +97,7 @@ class _AboutPageState extends State<AboutPage> {
                     AboutItem(
                       icon: Icons.info_outline,
                       title: 'Version',
-                      subtitle: 'v${AboutInfo.displayVersionWithCode}',
+                      subtitle: 'v${AboutInfo.displayVersionWithCode}\n${AboutInfo.channelName}',
                       onTap: _onVersionTap,
                       chevron: false,
                     ),

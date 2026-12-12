@@ -1,3 +1,4 @@
+import 'package:video_player_app/core/reorder.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -481,7 +482,7 @@ class _TitleBarEditorState extends State<TitleBarEditor> {
             key: ValueKey(id),
             value: enabled.contains(id),
             title: Text(catalog[id] ?? id),
-            secondary: const Icon(Icons.drag_handle),
+            secondary: reorderDragHandle(i),
             onChanged: (v) async {
               setState(() {
                 if (v == true) {

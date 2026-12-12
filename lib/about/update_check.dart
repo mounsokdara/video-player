@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/about/about_widgets.dart';
 import 'package:video_player_app/about/apk_installer.dart';
@@ -8,8 +10,13 @@ import 'package:video_player_app/about/release_notes.dart';
 const bool kFDroidBuild = bool.fromEnvironment('FDROID');
 
 void _openRelease(BuildContext context, ReleaseNote latest) {
+  if (kFDroidBuild) {
+    final lang = PlatformDispatcher.instance.locale.languageCode;
+    openExternal(AboutInfo.fdroidPackageUrl(lang));
+    return;
+  }
   final apk = latest.apkUrl;
-  if (kFDroidBuild || apk == null) {
+  if (apk == null) {
     openExternal(latest.url);
   } else {
     downloadAndInstallApk(context, apk);

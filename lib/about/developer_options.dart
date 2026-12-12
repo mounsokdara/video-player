@@ -16,6 +16,7 @@ class _DevOption {
 
 final _options = <_DevOption>[
   _DevOption('Log debug', 'Enable developer logging', (s) => s.debugLog, (s, v) => s.debugLog = v),
+  _DevOption('Log crashes in console', 'Write crash reports into the console log', (s) => s.consoleLogCrashes, (s, v) => s.consoleLogCrashes = v),
   _DevOption('VideoLogOverlay', 'Show live yellow diagnostic text over the video', (s) => s.videoLogOverlay, (s, v) => s.videoLogOverlay = v),
   _DevOption('Overlay: playback state', 'Position, duration, play/pause, buffering, size and FPS', (s) => s.videoLogShowState, (s, v) => s.videoLogShowState = v),
   _DevOption('Overlay: media info', 'Pixel format, transfer, primaries, matrix and HDR detection', (s) => s.videoLogShowMedia, (s, v) => s.videoLogShowMedia = v),

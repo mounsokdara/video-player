@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:vibration/vibration.dart';
+import 'package:video_player_app/library/delete_progress.dart';
 import 'package:video_player_app/accessibility/live_caption/live_caption_overlay.dart';
 import 'package:video_player_app/playback/engine.dart';
 import 'package:volume_controller/volume_controller.dart';
@@ -18,13 +19,15 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/core/crash.dart';
+import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/core/developer_log.dart';
 import 'package:video_player_app/player/hud.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/library/library.dart';
-import 'package:video_player_app/main.dart';
+import 'package:video_player_app/main.dart' show library;
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/player/render_sheet.dart';
+import 'package:video_player_app/player/player_dock.dart';
 import 'package:video_player_app/player/player_fx.dart';
 import 'package:video_player_app/player/player_more.dart';
 import 'package:video_player_app/player/player_picture.dart';
@@ -32,15 +35,27 @@ import 'package:video_player_app/settings/settings.dart';
 import 'package:video_player_app/settings/settings_ui.dart';
 import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/core/widgets.dart';
+import 'package:video_player_app/core/reorder.dart';
 
 part 'player_gestures.dart';
 part 'player_sheets.dart';
 
 class PlayerPage extends StatefulWidget {
-  const PlayerPage({super.key, required this.playlist, required this.index, required this.onChanged});
+  const PlayerPage({
+    super.key,
+    required this.playlist,
+    required this.index,
+    required this.onChanged,
+    this.externalViewer = false,
+    this.onExternalExit,
+    this.dock,
+  });
   final List<VideoItem> playlist;
   final int index;
   final VoidCallback onChanged;
+  final bool externalViewer;
+  final Future<void> Function()? onExternalExit;
+  final PlayerDockLink? dock;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -126,14 +141,29 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   Timer? _endRecheck;
   int _openFails = 0;
   bool _ytMax = false;
+  bool _full = true;
   bool _ytQueue = false;
   late final AnimationController _ytMaxAnim;
   final GlobalKey _ytVideoKey = GlobalKey();
   final ScrollController _ytScroll = ScrollController();
   final ValueNotifier<int> _posTick = ValueNotifier<int>(0);
+  late List<VideoItem> _queue;
+  VoidCallback? _prevSessionMutated;
+  VoidCallback? _wrappedMutated;
 
-  VideoItem get item => widget.playlist[index];
-  List<VideoItem> get list => widget.playlist;
+  VideoItem get item {
+    if (_queue.isEmpty) {
+      final s = PlaybackSession.item;
+      if (s != null) return s;
+      if (widget.playlist.isNotEmpty) {
+        return widget.playlist[widget.index.clamp(0, widget.playlist.length - 1)];
+      }
+      throw StateError('Player queue is empty');
+    }
+    return _queue[index.clamp(0, _queue.length - 1)];
+  }
+
+  List<VideoItem> get list => _queue.isNotEmpty ? _queue : widget.playlist;
   bool get _watch => appSettings.playlistStyle == PlaylistUiStyle.youtube && _ytMaxAnim.value < 0.85;
   bool get _busyGesture => _pinching || _gesture == 'pan' || _gesture == 'hold' || _gesture == 'pinch';
 
@@ -153,7 +183,31 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       }
     });
     WidgetsBinding.instance.addObserver(this);
+    _queue = List<VideoItem>.from(widget.playlist);
+    _prevSessionMutated = PlaybackSession.onMutated;
+    _wrappedMutated = () {
+      _prevSessionMutated?.call();
+      if (mounted) _syncPlaylistFromSession();
+    };
+    PlaybackSession.onMutated = _wrappedMutated;
+    final dockLink = widget.dock;
+    if (dockLink != null) {
+      _full = dockLink.full;
+      dockLink.next = _next;
+      dockLink.prev = _prev;
+      dockLink.detach = _detachForClose;
+      dockLink.onFull = _onDockFull;
+    }
     index = widget.index.clamp(0, widget.playlist.length - 1);
+    // Keep PlaybackSession.playlist in step with the queue this player
+    // actually opened with, right away - not just after the first reorder
+    // or swipe-remove (_commitQueue) or on minimize/dispose (claim()).
+    // Otherwise "Add/Remove from playlist" on an item visibly sitting in
+    // Up Next checks PlaybackSession.isInPlaylist() against whatever queue
+    // was left over from a previous video, so it can say "not in playlist"
+    // for something the person is looking straight at in Up Next.
+    PlaybackSession.playlist = List<VideoItem>.from(_queue);
+    PlaybackSession.index = index;
     aspect = appSettings.aspect;
     speed = appSettings.rememberSpeed ? appSettings.speed : 1;
     night = appSettings.nightMode;
@@ -211,6 +265,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       if (e['type'] == 'media') {
         switch (e['action']) {
           case 'play':
+            if (PlaybackSession.away && !appSettings.backgroundPlay) break;
             unawaited(AndroidBridge.requestAudioFocus());
             vc?.setVolume(1);
             unawaited(AndroidBridge.setStereoVolume(appSettings.audioBalanceLeft, appSettings.audioBalanceRight));
@@ -277,6 +332,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   void _applyRotation() {
+    if (!_full) return;
     final m = switch (appSettings.rotation) {
       RotationLock.none => 'none',
       RotationLock.auto => 'sensor',
@@ -308,6 +364,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   void _applySystemUi() {
+    if (!_full) return;
     SystemBars.alwaysHide = appSettings.alwaysHideNavBar;
     final sheetOpen = SystemBars.popupCount > 0;
     final hide = !sheetOpen && !_watch && (appSettings.alwaysHideNavBar || !showUi);
@@ -352,7 +409,61 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   void _syncPip() {
     final playing = vc?.value.isPlaying ?? false;
     AndroidBridge.setPlaying(playing);
-    AndroidBridge.setPipEnabled(appSettings.autoMiniplayer && playing);
+    AndroidBridge.setPipEnabled(_full && appSettings.autoMiniplayer && playing);
+  }
+
+  void _onDockFull(bool full) {
+    if (full == _full) return;
+    _full = full;
+    if (full) {
+      showUi = true;
+      if (mounted) setState(() {});
+      WakelockPlus.enable();
+      AndroidBridge.setKeepScreenOn(true);
+      _applySystemUi();
+      _applyRotation();
+      _syncPip();
+      _armHide();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _full) unawaited(_hookBrightness());
+      });
+    } else {
+      hideTimer?.cancel();
+      locked = false;
+      speeding = false;
+      _gesture = '';
+      _scrub = null;
+      _previewBytes = null;
+      _ytQueue = false;
+      _ytMax = false;
+      _ytMaxAnim.value = 0;
+      _resetZoom();
+      unawaited(_applySpeed());
+      unawaited(_unhookBrightness());
+      WakelockPlus.disable();
+      AndroidBridge.setKeepScreenOn(false);
+      AndroidBridge.setPipEnabled(false);
+      AndroidBridge.setOrientation('none');
+      SystemBars.alwaysHide = false;
+      SystemBars.setStrip(SystemBars.homeStrip);
+      final darkTheme = mounted && Theme.of(context).brightness == Brightness.dark;
+      SystemBars.apply(icons: darkTheme ? Brightness.light : Brightness.dark, contrast: true, hide: false);
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _detachForClose() {
+    if (_handedOff) return;
+    _handedOff = true;
+    _endedLatch = true;
+    _playerGen++;
+    _endRecheck?.cancel();
+    hideTimer?.cancel();
+    persistTimer?.cancel();
+    unawaited(_persistProgress());
+    vc?.removeListener(_tick);
+    vc = null;
+    if (mounted) setState(() {});
   }
 
   Future<void> _applySpeed() async {
@@ -381,6 +492,39 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   double _lastSavedProgress = -1;
   String? _lastSavedPath;
 
+  void _syncPlaylistFromSession({String? keepPath}) {
+    final keep = keepPath ?? PlaybackSession.item?.path;
+    final s = PlaybackSession.playlist.isNotEmpty
+        ? PlaybackSession.playlist
+        : List<VideoItem>.from(_queue.isNotEmpty ? _queue : widget.playlist);
+    final next = [
+      for (final v in s)
+        if (v.path == keep || !PlaybackSession.isDeleted(v.path)) v,
+    ];
+    if (next.isEmpty && keep != null) {
+      for (final v in s) {
+        if (v.path == keep) {
+          next.add(v);
+          break;
+        }
+      }
+    }
+    if (next.isEmpty && _queue.isNotEmpty) {
+      if (mounted) setState(() {});
+      return;
+    }
+    if (next.isEmpty) return;
+    _queue = next;
+    if (keep != null) {
+      final i = _queue.indexWhere((v) => v.path == keep);
+      if (i >= 0) index = i;
+    }
+    if (index >= _queue.length) {
+      index = _queue.isEmpty ? 0 : _queue.length - 1;
+    }
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openCurrent() async {
     final gen = ++_playerGen;
     ready = false;
@@ -398,6 +542,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     _gesture = '';
     _posTick.value = 0;
     if (mounted) setState(() {});
+    final leaving = PlaybackSession.item?.path;
+    if (PlaybackSession.isMissingSource(item.path) && item.path != leaving) {
+      PlaybackSession.markDeleted([item.path]);
+      _syncPlaylistFromSession();
+      if (list.length > 1 && appSettings.playMode != PlayMode.noAutoplay) {
+        await _next();
+      }
+      return;
+    }
     final existing = vc;
     PlaybackEngine? opened;
     try {
@@ -442,6 +595,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       }
       vc = engine;
       PlaybackSession.bind(engine, item);
+      if (leaving != null && leaving != item.path) {
+        if (PlaybackSession.isDeleted(leaving) || PlaybackSession.isMissingSource(leaving)) {
+          PlaybackSession.markDeleted([leaving]);
+        }
+        PlaybackSession.pruneDeleted(keepPath: item.path);
+      }
+      _syncPlaylistFromSession(keepPath: item.path);
       _openFails = 0;
       _endedLatch = false;
       _openedAt = DateTime.now();
@@ -467,10 +627,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       }
       if (mounted) setState(() => ready = false);
       if (mounted && gen == _playerGen) {
+        final missing = PlaybackSession.isMissingOpenError(e) || PlaybackSession.isMissingSource(item.path);
+        if (missing) {
+          PlaybackSession.markDeleted([item.path]);
+        } else {
+          SlideSnackBar.show(context, message: 'Unable to play video cuz your file is an unsupported format bro', behavior: SnackBarBehavior.floating);
+        }
         _openFails++;
         if (_openFails < list.length && appSettings.playMode != PlayMode.noAutoplay) {
           await _next();
-        } else {
+        } else if (!missing) {
           CrashLog.record('PLAY', '$e', s);
         }
       }
@@ -620,7 +786,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     hideTimer?.cancel();
     if (locked || _chromeHeld || _scrub != null) return;
     hideTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && (vc?.value.isPlaying ?? false) && !locked && !_chromeHeld && _scrub == null) {
+      if (mounted && _full && (vc?.value.isPlaying ?? false) && !locked && !_chromeHeld && _scrub == null) {
         _setUi(false);
       }
     });
@@ -709,7 +875,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         _previewBytes = null;
       });
     }
-    await c.seekTo(target, fast: true);
+    await c.seekTo(target);
   }
 
   Future<void> _seekBy(int seconds) async {
@@ -722,6 +888,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
 
   @override
   void dispose() {
+    if (PlaybackSession.onMutated == _wrappedMutated) {
+      PlaybackSession.onMutated = _prevSessionMutated;
+    }
+    _wrappedMutated = null;
+    _prevSessionMutated = null;
     _endRecheck?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     hideTimer?.cancel();
@@ -733,6 +904,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     _leftHide?.cancel();
     _rightHide?.cancel();
     _midHide?.cancel();
+    final dockLink = widget.dock;
+    if (dockLink != null && dockLink.onFull == _onDockFull) {
+      dockLink.next = null;
+      dockLink.prev = null;
+      dockLink.detach = null;
+      dockLink.onFull = null;
+    }
     _ytMaxAnim.dispose();
     _ytScroll.dispose();
     _posTick.dispose();
@@ -798,8 +976,28 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   void _armMiniThenPop() {
+    final dockLink = widget.dock;
+    if (dockLink != null && !widget.externalViewer) {
+      dockLink.requestMinimize?.call();
+      return;
+    }
     if (_handedOff) return;
     _handedOff = true;
+    if (widget.externalViewer) {
+      PlaybackSession.keepAlive = false;
+      final exit = widget.onExternalExit;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (exit != null) {
+          await exit();
+        } else {
+          try {
+            await PlaybackSession.stop();
+          } catch (_) {}
+          await AndroidBridge.finishViewer();
+        }
+      });
+      return;
+    }
     final want = appSettings.inAppMiniplayer || appSettings.backgroundPlay;
     var keep = false;
     try {
@@ -832,8 +1030,19 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     final c = vc;
     final size = MediaQuery.sizeOf(context);
     final pad = MediaQuery.viewPaddingOf(context);
+    final dockLink = widget.dock;
+    final Widget body;
+    if (dockLink != null && dockLink.closing) {
+      body = const ColoredBox(color: Colors.black);
+    } else if (dockLink != null && dockLink.open.value < 0.35) {
+      body = _dockStage(c, size);
+    } else if (appSettings.playlistStyle == PlaylistUiStyle.youtube && _ytMaxAnim.value < 0.99) {
+      body = _youtubePage(c, size, pad);
+    } else {
+      body = _fullScaffold(c, size, pad);
+    }
     return PopScope(
-      canPop: false,
+      canPop: dockLink != null && !_full,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_ytQueue) {
@@ -847,10 +1056,34 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         }
         _armMiniThenPop();
       },
-      child: appSettings.playlistStyle == PlaylistUiStyle.youtube && _ytMaxAnim.value < 0.99
-          ? _youtubePage(c, size, pad)
-          : _fullScaffold(c, size, pad),
+      child: body,
     );
+  }
+
+  double get _dockFade {
+    final d = widget.dock;
+    if (d == null) return 1.0;
+    return ((d.open.value - 0.35) / 0.65).clamp(0.0, 1.0).toDouble();
+  }
+
+  Widget _dockFadeUi(Widget w) {
+    final f = _dockFade;
+    if (f >= 0.999) return w;
+    return IgnorePointer(ignoring: true, child: Opacity(opacity: f, child: w));
+  }
+
+  Widget _dockStage(PlaybackEngine? c, Size size) {
+    Widget inner;
+    try {
+      if (c != null && c.video != null) {
+        inner = _video(c, Size(math.max(size.width, 1.0), math.max(size.height, 1.0)), mini: true);
+      } else {
+        inner = const Center(child: CircularProgressIndicator());
+      }
+    } catch (_) {
+      inner = const SizedBox.shrink();
+    }
+    return ColoredBox(color: Colors.black, child: inner);
   }
 
   Widget _fullScaffold(PlaybackEngine? c, Size size, EdgeInsets pad) {
@@ -888,7 +1121,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         : (_portraitVideo ? w * 16 / 9 : w * 9 / 16);
     final cap916 = w * 16 / 9;
     final leave = ui.lerpDouble(math.min(128.0, usable * 0.18), 0, t)!;
-    final watchH = math.min(natural, math.min(cap916, usable - leave)).clamp(120.0, usable);
+    final watchH = math.min(natural, math.min(cap916, usable - leave)).clamp(math.min(120.0, usable), usable);
     return ui.lerpDouble(watchH, screen.height, t)!;
   }
 
@@ -907,7 +1140,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }) {
     final light = Theme.of(context).brightness == Brightness.light;
     final watchLike = t < 0.85;
-    final bg = Color.lerp(Theme.of(context).colorScheme.surface, Colors.black, t)!;
+    final bg = Color.lerp(Colors.black, Color.lerp(Theme.of(context).colorScheme.surface, Colors.black, t)!, _dockFade)!;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemBars.overlay(icons: (watchLike && light) ? Brightness.dark : Brightness.light, contrast: watchLike),
       child: Scaffold(
@@ -927,9 +1160,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       body: Column(
         children: [
           if (pad.top > 0.5) SizedBox(height: pad.top),
-          Expanded(
+          // Loose, not Expanded: with shrinkWrap the scroll view only takes
+          // the height its content actually needs (video header + meta +
+          // up-next header + however many queue tiles there are), instead
+          // of always stretching to fill the rest of the screen and leaving
+          // a big dead gap below a short queue. A queue long enough to
+          // exceed the available space still scrolls normally, since the
+          // Flexible still caps it at that space.
+          Flexible(
             child: CustomScrollView(
               controller: _ytScroll,
+              shrinkWrap: true,
               cacheExtent: 480,
               physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
               clipBehavior: Clip.hardEdge,
@@ -948,23 +1189,24 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                     ),
                   ),
                 ),
-                SliverToBoxAdapter(child: _watchMeta()),
+                SliverToBoxAdapter(child: _dockFadeUi(_watchMeta())),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                    child: _watchUpNextHeader(),
+                    child: _dockFadeUi(_watchUpNextHeader()),
                   ),
                 ),
                 SliverPadding(
                   padding: EdgeInsets.only(bottom: 24 + pad.bottom),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (_, i) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: _watchQueueTile(i, scheme),
-                      ),
-                      childCount: list.length,
+                  sliver: SliverReorderableList(
+                    itemBuilder: (_, i) => Padding(
+                      key: ValueKey('yt-q-${list[i].path}'),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _dockFadeUi(_watchQueueTile(i, scheme)),
                     ),
+                    itemCount: list.length,
+                    onReorder: _reorderQueue,
+                    proxyDecorator: reorderProxyDecoratorOnDark,
                   ),
                 ),
               ],
@@ -1008,7 +1250,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     final t = _ytMaxAnimT();
     final watchLike = t < 0.85;
     final listW = ui.lerpDouble(
-      math.min(400.0, size.width * 0.36).clamp(240.0, size.width * 0.42),
+      math.min(400.0, size.width * 0.36).clamp(math.min(240.0, size.width * 0.42), size.width * 0.42),
       0,
       t,
     )!;
@@ -1054,7 +1296,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                           ignoring: t > 0.2,
                           child: Opacity(
                             opacity: (1 - t).clamp(0.0, 1.0),
-                            child: SingleChildScrollView(child: _watchMeta()),
+                            child: SingleChildScrollView(child: _dockFadeUi(_watchMeta())),
                           ),
                         ),
                       ),
@@ -1076,14 +1318,19 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _watchUpNextHeader(),
+                        _dockFadeUi(_watchUpNextHeader()),
                         const SizedBox(height: 4),
                         Expanded(
-                          child: ListView.builder(
+                          child: ReorderableListView.builder(
                             cacheExtent: 480,
                             padding: const EdgeInsets.only(right: 4),
                             itemCount: list.length,
-                            itemBuilder: (_, i) => _watchQueueTile(i, scheme),
+                            itemBuilder: (_, i) => KeyedSubtree(
+                              key: ValueKey('yt-q-wide-${list[i].path}'),
+                              child: _dockFadeUi(_watchQueueTile(i, scheme)),
+                            ),
+                            onReorder: _reorderQueue,
+                            proxyDecorator: reorderProxyDecoratorOnDark,
                           ),
                         ),
                       ],
@@ -1262,12 +1509,21 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                 ),
               ),
             if (showUi && !locked && !watch)
-              HudLayer(
-                fabs: decodeHud(appSettings.hudFabsJson),
-                pad: pad,
-                onTap: (id) => unawaited(_runAction(id)),
+              Positioned.fill(
+                child: _dockFadeUi(
+                  HudLayer(
+                    fabs: decodeHud(appSettings.hudFabsJson),
+                    pad: pad,
+                    onTap: (id) => unawaited(_runAction(id)),
+                  ),
+                ),
               ),
-            if (showUi && !locked) ..._chrome(c, size, watch: watch, pad: pad),
+            if (showUi && !locked)
+              Positioned.fill(
+                child: _dockFadeUi(
+                  Stack(fit: StackFit.expand, children: _chrome(c, size, watch: watch, pad: pad)),
+                ),
+              ),
             if (_scrub != null && !(showUi && !locked)) _seekHud(c, pad),
             PlayerRippleLayer(
               size: size,
@@ -1347,6 +1603,78 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     );
   }
 
+
+  void _commitQueue(List<VideoItem> next, {String? keepPath}) {
+    final keep = keepPath ?? item.path;
+    _queue = List<VideoItem>.from(next);
+    if (_queue.isEmpty) return;
+    final i = _queue.indexWhere((v) => v.path == keep);
+    index = i >= 0 ? i : index.clamp(0, _queue.length - 1);
+    PlaybackSession.playlist = List<VideoItem>.from(_queue);
+    PlaybackSession.index = index;
+    if (mounted) setState(() {});
+  }
+
+  void _removeFromQueueAt(int i, {BuildContext? snackContext, VoidCallback? refresh}) {
+    if (i < 0 || i >= list.length || list.length <= 1) return;
+    final removed = list[i];
+    final wasCurrent = i == index || removed.path == item.path;
+    final next = List<VideoItem>.from(list)..removeAt(i);
+    var keep = item.path;
+    if (wasCurrent) {
+      keep = next[i.clamp(0, next.length - 1)].path;
+    }
+    _commitQueue(next, keepPath: keep);
+    if (wasCurrent) unawaited(_openCurrent());
+    final host = snackContext ?? context;
+    if (!mounted || !host.mounted) return;
+    SlideSnackBar.show(
+      host,
+      message: 'Removed from playlist',
+      behavior: SnackBarBehavior.floating,
+      actionLabel: 'Undo',
+      duration: const Duration(seconds: 5),
+      onActionPressed: () {
+        if (!mounted) return;
+        final restored = List<VideoItem>.from(list);
+        if (restored.any((v) => v.path == removed.path)) return;
+        restored.insert(i.clamp(0, restored.length), removed);
+        _commitQueue(restored);
+        refresh?.call();
+      },
+    );
+  }
+
+  void _reorderQueue(int oldIndex, int newIndex) {
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (oldIndex < 0 || oldIndex >= list.length) return;
+    if (newIndex < 0 || newIndex >= list.length) return;
+    final keep = item.path;
+    final next = List<VideoItem>.from(list);
+    final moved = next.removeAt(oldIndex);
+    next.insert(newIndex, moved);
+    _commitQueue(next, keepPath: keep);
+  }
+
+  Future<void> _queueItemMenu(VideoItem v) async {
+    if (!mounted) return;
+    await showItemsMenu(
+      context,
+      items: [v],
+      onChanged: () {
+        if (mounted) setState(() {});
+        widget.onChanged();
+      },
+      onPlay: (list) {
+        final i = this.list.indexWhere((x) => x.path == list.first.path);
+        if (i >= 0) {
+          index = i;
+          unawaited(_openCurrent());
+        }
+      },
+    );
+  }
+
   Widget _watchUpNextHeader() {
     final scheme = Theme.of(context).colorScheme;
     return Row(
@@ -1387,53 +1715,81 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   Widget _watchQueueTile(int i, ColorScheme scheme) {
     final v = list[i];
     final current = i == index;
-    return InkWell(
-      onTap: () {
-        if (i == index) return;
-        index = i;
-        unawaited(_openCurrent());
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 120,
-              height: 68,
-              child: Stack(
-                fit: StackFit.expand,
+    final gone = PlaybackSession.isDeleted(v.path) && !current;
+    final tile = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          reorderDragHandle(i, color: scheme.onSurfaceVariant),
+          Expanded(
+            child: InkWell(
+              onTap: gone
+                  ? null
+                  : () {
+                      if (i == index) return;
+                      index = i;
+                      unawaited(_openCurrent());
+                    },
+              onLongPress: () => unawaited(_queueItemMenu(v)),
+              child: Row(
                 children: [
-                  VideoThumb(item: v, radius: 8),
-                  if (current)
-                    const ColoredBox(
-                      color: Color(0x66000000),
-                      child: Center(child: Icon(Icons.equalizer, color: Colors.white)),
+                  SizedBox(
+                    width: 96,
+                    height: 54,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        VideoThumb(item: v, radius: 8),
+                        if (current)
+                          const ColoredBox(
+                            color: Color(0x66000000),
+                            child: Center(child: Icon(Icons.equalizer, color: Colors.white)),
+                          ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          v.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: current ? FontWeight.w700 : FontWeight.w600, height: 1.25),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          PlaybackSession.isDeleted(v.path)
+                              ? 'Deleted  ·  still playing from memory'
+                              : '${formatDuration(v.duration)}  ·  ${formatBytes(v.size)}',
+                          style: TextStyle(
+                            color: PlaybackSession.isDeleted(v.path) ? scheme.error : scheme.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    v.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: current ? FontWeight.w700 : FontWeight.w600, height: 1.25),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${formatDuration(v.duration)}  ·  ${formatBytes(v.size)}',
-                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+    return Dismissible(
+      key: ValueKey('q-${v.path}'),
+      direction: list.length > 1 ? DismissDirection.endToStart : DismissDirection.none,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        color: scheme.errorContainer,
+        child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+      ),
+      onDismissed: (_) => _removeFromQueueAt(i),
+      child: tile,
     );
   }
 
@@ -1466,7 +1822,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       ),
     );
   }
-  Widget _video(PlaybackEngine c, Size screen) {
+  Widget _video(PlaybackEngine c, Size screen, {bool mini = false}) {
     if (_handedOff) return const ColoredBox(color: Colors.black);
     try {
       if (!c.hasPlayer || c.video == null) {
@@ -1485,11 +1841,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       vw = 16;
       vh = 9;
     }
-    player = VlcFit(visW: vw, visH: vh, screen: screen, mode: aspect, child: player);
+    player = VlcFit(visW: vw, visH: vh, screen: screen, mode: mini ? AspectMode.zoom : aspect, child: player);
     final w = screen.width <= 0 ? 1.0 : screen.width;
     final h = screen.height <= 0 ? 1.0 : screen.height;
     player = SizedBox(width: w, height: h, child: player);
-    if (_zoomScale > 1.001 || _zoomScale < 0.999 || _zoomPan != Offset.zero) {
+    if (!mini && (_zoomScale > 1.001 || _zoomScale < 0.999 || _zoomPan != Offset.zero)) {
       player = Transform(
         alignment: Alignment.center,
         transform: Matrix4.identity()
@@ -1874,12 +2230,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         await _simple('Cast', 'Use Android wireless display / Cast from the system quick settings.');
       case 'delete':
         final ok = await confirm(context, 'Delete this video?', item.title);
-        if (ok) {
-          final done = await library.deleteVideos([item]);
-          if (!done && mounted) showAllFilesFailed(context, 'Delete');
-          PlaybackSession.keepAlive = false;
+        if (ok && mounted) {
+          final done = await deleteWithProgress(context, videos: [item]);
+          if (!done && mounted) {
+            showAllFilesFailed(context, 'Delete');
+          } else if (mounted) {
+            PlaybackSession.markDeleted([item.path]);
+            _syncPlaylistFromSession(keepPath: item.path);
+            SlideSnackBar.show(
+              context,
+              message: 'Deleted',
+              behavior: SnackBarBehavior.floating,
+            );
+          }
           widget.onChanged();
-          if (mounted) Navigator.pop(context);
         }
       case 'bookmark':
         _toggleBookmark();
@@ -1963,7 +2327,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
           );
         }
       case 'share':
-        await SharePlus.instance.share(ShareParams(files: [XFile(item.path)], title: item.title));
+        await AndroidBridge.sharePaths([item.path]);
       case 'properties':
         await showProperties(context, item);
       case 'navbar':

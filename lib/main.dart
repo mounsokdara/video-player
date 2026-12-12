@@ -1,3 +1,4 @@
+import 'package:video_player_app/player/viewer_shell.dart';
 import 'dart:async';
 
 import 'package:dynamic_color/dynamic_color.dart';
@@ -36,14 +37,17 @@ void _rememberWindowBg(int argb) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
-    final text = await rootBundle.loadString('assets/licenses/LGPL-2.1.txt');
-    yield LicenseEntryWithLineBreaks(
-      const ['FFmpeg (libavcodec, libavutil)'],
-      'FFmpeg is used only as a decode-only software video decoder (HEVC and H.264), built from '
-      'the unmodified upstream source (tag n7.1, https://github.com/FFmpeg/FFmpeg) with the build '
-      'script scripts/build_ffmpeg.sh in this project. It is licensed under the GNU Lesser General '
-      'Public License, version 2.1 or later, reproduced below. FFmpeg is a trademark of Fabrice Bellard.\n\n$text',
-    );
+    try {
+      final text = await rootBundle.loadString('assets/licenses/LGPL-2.1.txt');
+      yield LicenseEntryWithLineBreaks(
+        const ['FFmpeg (libavcodec, libavutil)'],
+        'FFmpeg is used only as a decode-only software video decoder (HEVC and H.264), built from '
+        'the unmodified upstream source (tag n7.1, https://github.com/FFmpeg/FFmpeg) with the build '
+        'script scripts/build_ffmpeg.sh in this project. It is licensed under the GNU Lesser General '
+        'Public License, version 2.1 or later, reproduced below. FFmpeg is a trademark of Fabrice Bellard.\n\n$text',
+      );
+    } catch (_) {
+    }
   });
   await runZonedGuarded(() async {
     FlutterError.onError = (details) {
@@ -56,6 +60,7 @@ Future<void> main() async {
     };
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     await appSettings.load();
+    await AndroidBridge.setForceAlwaysPlay(appSettings.forceAlwaysPlay);
     await CrashLog.install();
     runApp(const VideoPlayerApp());
   }, (error, stack) {
@@ -115,6 +120,8 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WidgetsBindingObse
         return const SystemBarSafeZone(child: ChangelogPage());
       case '/console':
         return const ConsolePage();
+      case '/viewer':
+        return const ViewerShell();
       default:
         return standaloneSettingsPage(route, _settingsChanged);
     }
@@ -157,6 +164,14 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WidgetsBindingObse
                 MaterialPageRoute<void>(
                   settings: const RouteSettings(name: '/pick'),
                   builder: (_) => const VideoPickerPage(),
+                ),
+              ];
+            }
+            if (name == '/viewer' || name.endsWith('/viewer')) {
+              return [
+                MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: '/viewer'),
+                  builder: (_) => const ViewerShell(),
                 ),
               ];
             }

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:video_player_app/about/about_widgets.dart';
 import 'package:video_player_app/core/developer_log.dart';
+import 'package:video_player_app/core/crash.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 
@@ -26,10 +27,21 @@ class _ConsolePageState extends State<ConsolePage> {
 
   Future<void> _refresh() async {
     final debug = (await AndroidBridge.readDebugLog()).trim();
-    final crash = (await AndroidBridge.peekCrash()).trim();
+    final mem = DeveloperLog.text;
+    final crashNative = (await AndroidBridge.peekCrash()).trim();
+    final crashMem = CrashLog.text.trim();
     if (!mounted) return;
     setState(() {
-      _body = '=== debug ===\n${debug.isEmpty ? _emptyDebug : debug}\n\n=== crash ===\n$crash';
+      final debugBody = [
+        if (debug.isNotEmpty) debug,
+        if (mem.isNotEmpty && mem != _emptyDebug) mem,
+      ].join('\n');
+      final crashBody = [
+        if (crashMem.isNotEmpty) crashMem,
+        if (crashNative.isNotEmpty) crashNative,
+      ].join('\n\n');
+      _body =
+          '=== debug ===\n${debugBody.isEmpty ? _emptyDebug : debugBody}\n\n=== crash ===\n${crashBody.isEmpty ? '(none)' : crashBody}';
       _loaded = true;
     });
   }

@@ -2,69 +2,158 @@ part of 'player.dart';
 
 extension PlayerSheets on _PlayerPageState {
   Future<void> _playlist() async {
-    if (appSettings.playlistStyle == PlaylistUiStyle.youtube) return;
-    await _sheetPlaylist();
-  }
-
-  Future<void> _sheetPlaylist() async {
+    if (!mounted) return;
+    final scheme = Theme.of(context).colorScheme;
+    var sheetOpen = true;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: true,
       useSafeArea: true,
       builder: (ctx) {
-        return SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('Playlist', style: Theme.of(ctx).textTheme.titleLarge)),
-                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
-                  ],
-                ),
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final items = list;
+            final h = MediaQuery.sizeOf(ctx).height * 0.78;
+            return SizedBox(
+              height: h,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Playlist  ·  ${items.length}',
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        PopupMenuButton<PlayMode>(
+                          tooltip: 'Play mode',
+                          onSelected: (m) {
+                            setState(() => appSettings.playMode = m);
+                            appSettings.save();
+                            setLocal(() {});
+                          },
+                          itemBuilder: (_) => [
+                            for (final m in PlayMode.values)
+                              PopupMenuItem(value: m, child: Text(_playModeLabel(m))),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _playModeLabel(appSettings.playMode),
+                                  style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600),
+                                ),
+                                Icon(Icons.expand_more, color: scheme.primary, size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: items.isEmpty
+                        ? const Center(child: Text('Playlist is empty'))
+                        : ReorderableListView.builder(
+                            padding: const EdgeInsets.only(bottom: 24),
+                            itemCount: items.length,
+                            onReorder: (oldIndex, newIndex) {
+                              _reorderQueue(oldIndex, newIndex);
+                              setLocal(() {});
+                            },
+                            itemBuilder: (_, i) {
+                              final v = items[i];
+                              final current = i == index;
+                              final gone = PlaybackSession.isDeleted(v.path) && !current;
+                              return Dismissible(
+                                key: ValueKey('pl-${v.path}'),
+                                direction: items.length > 1 ? DismissDirection.endToStart : DismissDirection.none,
+                                background: Container(
+                                  alignment: Alignment.centerRight,
+                                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                                  color: scheme.errorContainer,
+                                  child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+                                ),
+                                onDismissed: (_) {
+                                  _removeFromQueueAt(
+                                    i,
+                                    snackContext: ctx,
+                                    refresh: () {
+                                      if (sheetOpen) setLocal(() {});
+                                    },
+                                  );
+                                  setLocal(() {});
+                                },
+                                child: ListTile(
+                                  leading: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      reorderDragHandle(i, color: scheme.onSurfaceVariant),
+                                      const SizedBox(width: 8),
+                                      SizedBox(
+                                        width: 64,
+                                        height: 40,
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            VideoThumb(item: v, radius: 6),
+                                            if (current)
+                                              const ColoredBox(
+                                                color: Color(0x66000000),
+                                                child: Center(child: Icon(Icons.equalizer, color: Colors.white, size: 18)),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  title: Text(
+                                    v.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: current ? FontWeight.w700 : FontWeight.w500),
+                                  ),
+                                  subtitle: Text(
+                                    PlaybackSession.isDeleted(v.path)
+                                        ? 'Deleted  ·  still playing from memory'
+                                        : '${formatDuration(v.duration)}  ·  ${formatBytes(v.size)}',
+                                    style: TextStyle(
+                                      color: PlaybackSession.isDeleted(v.path) ? scheme.error : null,
+                                    ),
+                                  ),
+                                  onTap: gone
+                                      ? null
+                                      : () {
+                                          Navigator.pop(ctx);
+                                          if (i != index) {
+                                            index = i;
+                                            unawaited(_openCurrent());
+                                          }
+                                        },
+                                  onLongPress: () async {
+                                    await _queueItemMenu(v);
+                                    setLocal(() {});
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: ChipScroller(
-                  children: [
-                    for (final m in PlayMode.values)
-                      ChoiceChip(
-                        label: Text(_playModeLabel(m)),
-                        selected: appSettings.playMode == m,
-                        onSelected: (_) {
-                          setState(() => appSettings.playMode = m);
-                          appSettings.save();
-                          Navigator.pop(ctx);
-                        },
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final v = list[i];
-                    return ListTile(
-                      selected: i == index,
-                      leading: SizedBox(width: 64, height: 40, child: VideoThumb(item: v, radius: 6)),
-                      title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(formatDuration(v.duration)),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        index = i;
-                        _openCurrent();
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
+    sheetOpen = false;
   }
 
   String _playModeLabel(PlayMode m) => switch (m) {

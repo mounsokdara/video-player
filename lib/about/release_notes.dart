@@ -31,7 +31,6 @@ class ReleaseNote {
     String? apk;
     String? firstApk;
     String? universalApk;
-    // Releases are named <package>-<cpu>.apk; older releases used VideoPlayer-<cpu>.apk.
     final cpuNames = AboutInfo.cpu.isEmpty
         ? const <String>[]
         : ['com.mounsokdara.video_player-${AboutInfo.cpu}.apk', 'videoplayer-${AboutInfo.cpu}.apk'];

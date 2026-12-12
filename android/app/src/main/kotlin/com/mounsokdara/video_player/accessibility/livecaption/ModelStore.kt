@@ -51,7 +51,7 @@ object ModelStore {
         model("small", "Whisper Small", "Slower, most accurate", 112_400_000L, 262_200_000L),
     )
 
-    fun item(id: String): Item = items().first { it.id == id }
+    fun item(id: String): Item = items().firstOrNull { it.id == id } ?: Item(id, id, "Imported", emptyList())
 
     private fun runtime(): Item {
         val abi = abi()
@@ -74,15 +74,116 @@ object ModelStore {
 
     fun root(c: Context) = File(c.filesDir, "livecaption")
     fun file(c: Context, rel: String) = File(root(c), rel)
-
-    fun isReady(c: Context, id: String): Boolean {
-        val it = item(id)
-        return it.files.isNotEmpty() && it.files.all { f -> file(c, f.rel).exists() }
+    /** Optional user list: files/livecaption/list.json */
+    fun customListFile(c: Context): File {
+        val primary = File(root(c), "list.json")
+        if (primary.exists()) return primary
+        return File(c.filesDir, "ai_models/list.json")
     }
 
-    fun installedModels(c: Context): List<Item> = items().filter { it.id != RUNTIME && isReady(c, it.id) }
+    /** Ready when encoder + decoder + tokens exist (int8 or full-precision names). */
+    fun modelFilesPresent(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        fun has(vararg names: String) = names.any { File(dir, it).isFile }
+        val enc = has("encoder.int8.onnx", "encoder.onnx")
+        val dec = has("decoder.int8.onnx", "decoder.onnx")
+        val tok = has("tokens.txt")
+        return enc && dec && tok
+    }
+
+    fun isReady(c: Context, id: String): Boolean {
+        if (id == RUNTIME) {
+            val it = try { item(id) } catch (_: Exception) { return false }
+            return it.files.isNotEmpty() && it.files.all { f -> file(c, f.rel).exists() }
+        }
+        val builtin = try { item(id) } catch (_: Exception) { null }
+        if (builtin != null && builtin.files.isNotEmpty() && builtin.files.all { f -> file(c, f.rel).exists() }) {
+            return true
+        }
+        return modelFilesPresent(modelDir(c, id))
+    }
 
     fun modelDir(c: Context, id: String) = file(c, "models/$id")
+
+    private fun titlesFromList(c: Context): Map<String, String> {
+        val out = HashMap<String, String>()
+        try {
+            val f = customListFile(c)
+            if (!f.isFile) return out
+            val text = f.readText()
+            val idRe = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"")
+            val titleRe = Regex("\"title\"\\s*:\\s*\"([^\"]+)\"")
+            val ids = idRe.findAll(text).map { it.groupValues[1] }.toList()
+            val titles = titleRe.findAll(text).map { it.groupValues[1] }.toList()
+            for (i in ids.indices) {
+                if (i < titles.size) out[ids[i]] = titles[i]
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun scanInstalledIds(c: Context): List<String> {
+        val dir = file(c, "models")
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isDirectory && modelFilesPresent(it) }
+            ?.map { it.name }
+            ?.sorted()
+            ?: emptyList()
+    }
+
+    fun allModels(c: Context): List<Item> {
+        val titles = titlesFromList(c)
+        val base = items().filter { it.id != RUNTIME }.toMutableList()
+        val known = base.map { it.id }.toHashSet()
+        for (id in scanInstalledIds(c)) {
+            if (id in known) continue
+            val title = titles[id] ?: id
+            base.add(Item(id, title, "Imported", emptyList()))
+            known.add(id)
+        }
+        return base.map { item ->
+            val t = titles[item.id]
+            if (t != null && t != item.title) Item(item.id, t, item.note, item.files) else item
+        }
+    }
+
+    fun installedModels(c: Context): List<Item> =
+        allModels(c).filter { isReady(c, it.id) }
+
+    fun importModelFiles(c: Context, modelId: String, sources: List<Pair<String, java.io.InputStream>>): String {
+        val id = modelId.trim().ifEmpty { "custom" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val destDir = modelDir(c, id)
+        destDir.mkdirs()
+        var copied = 0
+        for ((name, input) in sources) {
+            val lower = name.lowercase()
+            val targetName = when {
+                "encoder" in lower && lower.endsWith(".onnx") ->
+                    if ("int8" in lower) "encoder.int8.onnx" else "encoder.onnx"
+                "decoder" in lower && lower.endsWith(".onnx") ->
+                    if ("int8" in lower) "decoder.int8.onnx" else "decoder.onnx"
+                lower.endsWith("tokens.txt") || lower.endsWith("/tokens.txt") -> "tokens.txt"
+                else -> name.substringAfterLast('/').substringAfterLast(':')
+            }
+            val out = File(destDir, targetName)
+            input.use { inp -> out.outputStream().use { inp.copyTo(it) } }
+            copied++
+        }
+        if (!modelFilesPresent(destDir)) {
+            return "Imported $copied file(s) into $id, but encoder/decoder/tokens are still incomplete."
+        }
+        publish(id, State(false, 1000, null))
+        return "Imported model \"$id\" ($copied file(s))."
+    }
+
+    fun importListJson(c: Context, input: java.io.InputStream): String {
+        root(c).mkdirs()
+        val dest = File(root(c), "list.json")
+        input.use { inp -> dest.outputStream().use { inp.copyTo(it) } }
+        return "Saved model list to app data."
+    }
 
     fun state(id: String): State = states[id] ?: State(false, 0, null)
 

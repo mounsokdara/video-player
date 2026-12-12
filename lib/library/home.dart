@@ -9,14 +9,14 @@ import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/core/crash.dart';
 import 'package:video_player_app/core/insets.dart';
+import 'package:video_player_app/library/delete_progress.dart';
 import 'package:video_player_app/library/entry.dart';
 import 'package:video_player_app/library/library.dart';
 import 'package:video_player_app/library/paste_dialog.dart';
 import 'package:video_player_app/main.dart';
 import 'package:video_player_app/mini/mini_player.dart';
 import 'package:video_player_app/core/models.dart';
-import 'package:video_player_app/player/player.dart';
-import 'package:video_player_app/player/player_route.dart';
+import 'package:video_player_app/player/player_dock.dart';
 import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/settings/settings.dart';
 import 'package:video_player_app/settings/settings_ui.dart';
@@ -32,7 +32,6 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final _snackHost = GlobalKey();
-  // Bumped on every setState so pushed routes (hidden tabs) rebuild with the shell's state.
   final _rebuild = ValueNotifier<int>(0);
 
   @override
@@ -63,6 +62,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final folderTrail = <String>[];
   bool _miniPlaying = false;
   int _openGen = 0;
+  int _dockSerial = 0;
+  PlayerDockRequest? _dock;
+  final GlobalKey _navKey = GlobalKey();
+  final GlobalKey _railKey = GlobalKey();
+  double _navH = 0;
+  Size? _lastMetricsSize;
+  double _railW = 0;
   String? _lastOpenPath;
   DateTime _lastOpenAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -95,17 +101,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _consumePending() async {
-    final path = await AndroidBridge.pendingOpen();
-    if (path != null && path.isNotEmpty && mounted) {
-      await _openPath(path);
+    final pending = await AndroidBridge.pendingOpen();
+    if (pending != null && mounted) {
+      await _openPath(pending['path']!, displayName: pending['name']);
     }
   }
 
   void _onEvent(Map<String, dynamic> e) {
     final type = e['type'] as String? ?? '';
+    if (type == 'transfer') {
+      final action = e['action'] as String? ?? '';
+      if (action == 'reveal') {
+        revealTransferUi();
+      } else if (action == 'cancel') {
+        cancelActiveTransfer();
+      }
+      return;
+    }
     if (type == 'open') {
       final path = e['path'] as String?;
-      if (path != null) _openPath(path);
+      final name = e['name'] as String?;
+      if (path != null) _openPath(path, displayName: name);
     } else if (type == 'media') {
       final action = e['action'] as String? ?? '';
       if (action == 'refresh') {
@@ -116,6 +132,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final c = PlaybackSession.controller;
       switch (action) {
         case 'play':
+          if (PlaybackSession.away && !appSettings.backgroundPlay) break;
           unawaited(AndroidBridge.requestAudioFocus());
           c?.setVolume(1);
           unawaited(AndroidBridge.setStereoVolume(appSettings.audioBalanceLeft, appSettings.audioBalanceRight));
@@ -212,12 +229,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     _lastOpenPath = item.path;
     _lastOpenAt = now;
-    if (!File(item.path).existsSync()) {
+    final isRemoteOrContent = item.path.startsWith('content:') ||
+        item.path.startsWith('http:') ||
+        item.path.startsWith('https:') ||
+        item.path.startsWith('android.resource:');
+    if (!isRemoteOrContent && !File(item.path).existsSync()) {
       library.forgetMissing(item.path);
       if (mounted) {
         setState(() {});
         SlideSnackBar.show(context, message: 'File not found. It was moved, renamed or deleted', behavior: SnackBarBehavior.floating);
       }
+      return;
+    }
+    final docked = _dock != null &&
+        PlaybackSession.controller != null &&
+        PlaybackSession.controller!.hasPlayer &&
+        PlaybackSession.item?.path == item.path;
+    if (docked && PlaybackSession.dockExpand != null) {
+      PlaybackSession.dockExpand!();
       return;
     }
     final gen = ++_openGen;
@@ -231,6 +260,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     PlaybackSession.replacing = true;
     try {
       if (nav.canPop()) nav.popUntil((r) => r.isFirst);
+      if (_dock != null) setState(() => _dock = null);
       await WidgetsBinding.instance.endOfFrame;
     } finally {
       PlaybackSession.replacing = false;
@@ -239,18 +269,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!reuse) await PlaybackSession.stop();
     if (!mounted || gen != _openGen) return;
 
-    final list = playlist ?? visible;
-    final i = list.indexWhere((v) => v.id == item.id);
-    await nav.push(PlayerSlideRoute(
-      page: PlayerPage(
-        playlist: list,
-        index: i < 0 ? 0 : i,
-        onChanged: () => setState(() {}),
-      ),
-    ));
-    if (gen != _openGen) return;
+    var list = playlist ?? visible;
+    var i = list.indexWhere((v) => v.id == item.id);
+    if (i < 0) {
+      list = [item, ...list];
+      i = 0;
+    }
+    setState(() {
+      _dock = PlayerDockRequest(playlist: list, index: i, serial: ++_dockSerial);
+    });
     _bindSession();
-    if (mounted) setState(() {});
   }
 
   void _bindSession() {
@@ -268,6 +296,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       setState(() {});
     };
     _miniPlaying = PlaybackSession.controller?.value.isPlaying ?? false;
+  }
+
+  @override
+  void didChangeMetrics() {
+    // A rotation (including flipping to the reversed landscape, where the
+    // system bar's own inset can differ from plain landscape) can land a new
+    // orientation on a screen height/width that _navH/_railW were never
+    // measured against. Drop the stale measurements so the reserved space
+    // falls back to the theoretical size for one frame instead of carrying
+    // over a gap sized for the orientation we just left.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final size = MediaQuery.sizeOf(context);
+      if (_lastMetricsSize != null && _lastMetricsSize != size && (_navH > 0 || _railW > 0)) {
+        setState(() {
+          _navH = 0;
+          _railW = 0;
+        });
+      }
+      _lastMetricsSize = size;
+    });
   }
 
   @override
@@ -295,10 +344,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openPath(String path) async {
+  String _contentFallbackName(String path) {
+    try {
+      final uri = Uri.parse(path);
+      final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.path;
+      final decoded = Uri.decodeComponent(seg);
+      if (decoded.isNotEmpty && decoded.contains('.')) return decoded;
+    } catch (_) {}
+    return 'Video';
+  }
+
+  Future<void> _openPath(String path, {String? displayName}) async {
     if (!looksLikeVideo(path)) {
       if (mounted) {
-        SlideSnackBar.show(context, message: 'That file is not a playable video', behavior: SnackBarBehavior.floating);
+        SlideSnackBar.show(context, message: 'Unable to play video cuz your file is an unsupported format bro', behavior: SnackBarBehavior.floating);
       }
       return;
     }
@@ -307,12 +366,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (v.path == path) item = v;
     }
     final content = path.startsWith('content:');
+    var title = displayName?.trim();
+    if (title == null || title.isEmpty) {
+      if (content) {
+        title = (await AndroidBridge.displayName(path))?.trim();
+      }
+      title = (title == null || title.isEmpty)
+          ? (content ? _contentFallbackName(path) : p.basename(path))
+          : title;
+    }
+    var fileBytes = content ? 0 : (File(path).existsSync() ? File(path).lengthSync() : 0);
+    if (item == null && fileBytes <= 0) fileBytes = await AndroidBridge.fileSize(path);
     item ??= VideoItem(
       id: path,
       path: path,
-      title: content ? 'Imported video' : p.basename(path),
+      title: title,
       folder: content ? 'Imported' : p.dirname(path),
-      size: content ? 0 : (File(path).existsSync() ? File(path).lengthSync() : 0),
+      size: fileBytes,
       modified: DateTime.now(),
     );
     if (library.videos.every((v) => v.path != path)) {
@@ -320,8 +390,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     await _open(item, playlist: [item, ...visible.where((v) => v.path != path)]);
   }
-
-  Future<void> _sessionSkip(int delta) => PlaybackSession.skip(delta);
 
   void _toggleSelect(VideoItem item) {
     setState(() {
@@ -404,16 +472,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           'Delete $what?',
           folders.isEmpty ? 'This cannot be undone.' : 'Folders are deleted with everything inside them. This cannot be undone.',
         );
-    if (ok != true) return;
-    var done = true;
-    for (final f in folders) {
-      if (!await library.deletePath(f)) done = false;
+    if (ok != true || !mounted) return;
+    final done = await deleteWithProgress(context, paths: [...folders, ...loose], videos: items);
+    if (!done && mounted) {
+      showAllFilesFailed(context, 'Delete');
+    } else if (mounted) {
+      SlideSnackBar.show(
+        context,
+        message: 'Deleted $what',
+        behavior: SnackBarBehavior.floating,
+      );
     }
-    for (final f in loose) {
-      if (!await library.deletePath(f)) done = false;
-    }
-    if (items.isNotEmpty && !await library.deleteVideos(items)) done = false;
-    if (!done && mounted) showAllFilesFailed(context, 'Delete');
     setState(() {
       selected.clear();
       selecting = false;
@@ -423,7 +492,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Future<void> _shareSelected() async {
     final items = library.videos.where((v) => selected.contains(v.id)).toList();
     if (items.isEmpty) return;
-    await SharePlus.instance.share(ShareParams(files: items.map((e) => XFile(e.path)).toList()));
+    final ok = await AndroidBridge.sharePaths(items.map((e) => e.path).toList());
+    if (!ok && mounted) {
+      SlideSnackBar.show(context, message: 'Could not share', behavior: SnackBarBehavior.floating);
+    }
   }
 
   List<VideoItem> _selectedVideos() {
@@ -471,7 +543,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       context,
       items: items,
       folders: folders,
-      // With folders in the selection, Delete removes everything selected (same routine as before).
       onDeleteAll: folders.isEmpty ? null : _deleteSelected,
       folderActions: folderActions,
       allowRename: true,
@@ -524,7 +595,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (res.cancelled) {
       SlideSnackBar.show(context, message: 'Cancelled. Partly copied files were removed.', behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 3));
     } else if (res.failed > 0) {
-      showAllFilesFailed(context, 'Paste');
+      await showAccessFailed(context, 'Paste', res.failedPath ?? dir);
     }
   }
 
@@ -592,7 +663,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  /// The one place a tab page is built. The tab bar and the pushed (hidden-tab) route both use it.
   Widget _pageFor(String id, {bool pushed = false}) {
       switch (id) {
         case 'folders':
@@ -600,6 +670,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             canPop: folderPath == null,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
+              if (PlaybackSession.dockFull) return;
               if (folderTrail.length <= 1) {
                 setState(() {
                   folderPath = null;
@@ -690,7 +761,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       }
     }
 
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -738,83 +808,86 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final onTop = ModalRoute.of(context)?.isCurrent ?? true;
     SystemBars.homeStrip = (!wide && tabs.length > 1) ? Theme.of(context).colorScheme.surfaceContainer : null;
-    if (onTop) {
+    if (onTop && !PlaybackSession.dockFull) {
       SystemBars.setStrip(SystemBars.homeStrip);
       SystemBars.alwaysHide = false;
       SystemBars.apply(icons: dark ? Brightness.light : Brightness.dark, contrast: true, hide: false);
     }
 
-    Widget shell(Widget child) {
-      return ClipRect(
-        child: Stack(
+    Widget shell(Widget child) => child;
+
+    final navBarH = _navH > 0 ? _navH - pad.bottom : (NavigationBarTheme.of(context).height ?? 80.0);
+    final navBottom = !wide && tabs.length > 1 ? navBarH + pad.bottom : pad.bottom;
+    final railW = _railW > 0 ? _railW : 0.0;
+    final leftForMini = wide ? railW : pad.left;
+    Widget withDock(Widget page) {
+      if (_dock == null) return page;
+      return Stack(
         clipBehavior: Clip.hardEdge,
         children: [
-          child,
-          if (PlaybackSession.active && appSettings.inAppMiniplayer)
-            Offstage(
-              offstage: !onTop,
+          Positioned.fill(child: page),
+          Positioned.fill(
+            child: Offstage(
+              offstage: !onTop && !PlaybackSession.dockFull,
               child: IgnorePointer(
-                ignoring: !onTop,
+                ignoring: !onTop && !PlaybackSession.dockFull,
                 child: MiniPlayerOverlay(
+                  key: ValueKey('dock-${_dock!.serial}'),
                   pad: pad,
-                  bottomInset: !wide && tabs.length > 1 ? 0.0 : pad.bottom,
-                  onExpand: () {
-                    final item = PlaybackSession.item;
-                    final list = PlaybackSession.playlist;
-                    if (item == null) return;
-                    PlaybackSession.transferring = true;
-                    PlaybackSession.keepAlive = false;
-                    setState(() {});
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!mounted) return;
-                      unawaited(_open(item, playlist: list));
-                    });
-                  },
-                  onClose: () async {
-                    await PlaybackSession.stop();
+                  bottomInset: navBottom,
+                  leftInset: leftForMini,
+                  rightInset: pad.right,
+                  navClipBottom: !wide && tabs.length > 1 ? navBottom : 0.0,
+                  navClipLeft: leftForMini,
+                  navClipRight: pad.right,
+                  request: _dock!,
+                  onChanged: () {
                     if (mounted) setState(() {});
                   },
-                  onPrev: () => _sessionSkip(-1),
-                  onNext: () => _sessionSkip(1),
+                  onGone: () {
+                    if (mounted) setState(() => _dock = null);
+                  },
                 ),
               ),
             ),
+          ),
         ],
-        ),
       );
     }
 
     if (wide) {
-      return Scaffold(
+      _measureRail();
+      return withDock(Scaffold(
         body: SlideSnackBarHost(
           key: _snackHost,
           child: Padding(
-          padding: EdgeInsets.only(left: pad.left, right: pad.right),
-          child: Row(
-            children: [
-              NavigationRail(
-                selectedIndex: safeTab,
-                onDestinationSelected: (i) => setState(() {
-                  _tabDir = i >= safeTab ? 1 : -1;
-                  tab = i;
-                  selecting = false;
-                  selected.clear();
-                  searching = false;
-                }),
-                labelType: NavigationRailLabelType.all,
-                destinations: [for (final id in tabs) rail(id)],
-              ),
-              const VerticalDivider(width: 1),
-              Expanded(child: shell(body)),
-            ],
-          ),
+            padding: EdgeInsets.only(right: pad.right),
+            child: Row(
+              children: [
+                NavigationRail(
+                  key: _railKey,
+                  selectedIndex: safeTab,
+                  onDestinationSelected: (i) => setState(() {
+                    _tabDir = i >= safeTab ? 1 : -1;
+                    tab = i;
+                    selecting = false;
+                    selected.clear();
+                    searching = false;
+                  }),
+                  labelType: NavigationRailLabelType.all,
+                  destinations: [for (final id in tabs) rail(id)],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: shell(body)),
+              ],
+            ),
           ),
         ),
         floatingActionButton: _pasteFab(),
-      );
+      ));
     }
 
-    return Scaffold(
+    return withDock(Scaffold(
       body: SlideSnackBarHost(
         key: _snackHost,
         child: Padding(
@@ -825,7 +898,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       floatingActionButton: _pasteFab(),
       bottomNavigationBar: tabs.length <= 1
           ? null
-          : NavigationBar(
+          : _slideAway(NavigationBar(
+              key: _navKey,
               selectedIndex: safeTab,
               onDestinationSelected: (i) => setState(() {
                 _tabDir = i >= safeTab ? 1 : -1;
@@ -835,9 +909,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 searching = false;
               }),
               destinations: [for (final id in tabs) dest(id)],
-            ),
+            )),
       backgroundColor: scheme.surface,
+    ));
+  }
+
+  Widget _slideAway(Widget bar) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final h = _navKey.currentContext?.size?.height ?? 0;
+      if (mounted && h > 0 && (h - _navH).abs() > 0.5) setState(() => _navH = h);
+      final w = _railKey.currentContext?.size?.width ?? 0;
+      if (mounted && w > 0 && (w - _railW).abs() > 0.5) setState(() => _railW = w);
+    });
+    return ValueListenableBuilder<double>(
+      valueListenable: PlaybackSession.dockProgress,
+      child: bar,
+      builder: (context, v, child) {
+        final h = _navH > 0 ? _navH : 80.0;
+        return Transform.translate(offset: Offset(0, h * v), child: child);
+      },
     );
+  }
+
+  void _measureRail() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final w = _railKey.currentContext?.size?.width ?? 0;
+      if (mounted && w > 0 && (w - _railW).abs() > 0.5) setState(() => _railW = w);
+    });
   }
 
   Future<void> _sortSheet() async {
@@ -1262,10 +1360,8 @@ class FoldersHub extends StatelessWidget {
   final Future<void> Function(String)? onOverflow;
   final Future<void> Function() onRefresh;
 
-  /// Rescan after a folder action (delete, rename, paste...). Silent: no "No video found" message.
   final Future<void> Function()? onAutoRefresh;
 
-  /// Storage roots show their name ("Internal shared storage"), not the last path segment ("0").
   String _titleFor(String path) {
     if (path == appDataPath) return 'App data';
     for (final v in library.volumes) {
@@ -1519,7 +1615,13 @@ class FoldersHub extends StatelessWidget {
                     final playlist = ents.whereType<File>().where((f) => looksLikeVideo(f.path)).map((f) => Entry(f, parent: path).item!).toList();
                     await onOpen(entry.item!, playlist: playlist);
                   case EntryKind.other:
-                    await openInOtherApp(context, entry.path);
+                    if (context.mounted) {
+                      SlideSnackBar.show(
+                        context,
+                        message: 'Unable to play video cuz your file is an unsupported format bro',
+                        behavior: SnackBarBehavior.floating,
+                      );
+                    }
                 }
               }
 
@@ -1542,7 +1644,6 @@ class FoldersHub extends StatelessWidget {
                 trailing: selecting ? Checkbox(value: isOn(), onChanged: (_) => toggle()) : null,
                 onLongPress: () async {
                   if (selecting && entry.kind != EntryKind.video) {
-                    // Multi-select: hold adds this folder/file and opens the selection menu for everything selected.
                     if (!isOn()) toggle();
                     await onSelectionHold?.call();
                   } else if (entry.kind == EntryKind.video) {

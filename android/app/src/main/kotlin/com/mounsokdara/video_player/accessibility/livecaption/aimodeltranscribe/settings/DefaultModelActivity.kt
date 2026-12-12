@@ -13,14 +13,21 @@ class DefaultModelActivity : ClassicActivity() {
 
     override fun build() {
         val current = LiveCaptionPrefs.model(this)
-        for ((id, name) in LiveCaptionPrefs.MODELS) {
+        val models = ModelStore.allModels(this)
+        if (models.isEmpty()) {
+            addRow("No models", "Download or import a model first", null) {}
+            return
+        }
+        for (item in models) {
+            val id = item.id
+            val ready = ModelStore.isReady(this, id)
             val rb = RadioButton(this).apply {
                 isChecked = id == current
                 isClickable = false
                 isFocusable = false
             }
-            val sub = ModelStore.item(id).note + if (ModelStore.isReady(this, id)) "" else "  \u2022  not downloaded"
-            addRow(name, sub, rb) {
+            val sub = item.note + if (ready) "  ·  ready in app data" else "  ·  not found in app data"
+            addRow(item.title, sub, rb) {
                 LiveCaptionPrefs.setModel(this, id)
                 for ((k, r) in radios) r.isChecked = k == id
             }

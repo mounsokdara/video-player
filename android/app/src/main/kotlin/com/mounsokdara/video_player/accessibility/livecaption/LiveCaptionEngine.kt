@@ -102,18 +102,25 @@ object LiveCaptionEngine {
 
     private fun buildRecognizer(ctx: Context, modelId: String, lang: String, key: String): OfflineRecognizer {
         val dir = ModelStore.modelDir(ctx, modelId)
+        fun pick(vararg names: String): String {
+            for (n in names) {
+                val f = File(dir, n)
+                if (f.isFile) return f.path
+            }
+            return File(dir, names.first()).path
+        }
         val r = OfflineRecognizer(
             config = OfflineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
                 modelConfig = OfflineModelConfig(
                     whisper = OfflineWhisperModelConfig(
-                        encoder = File(dir, "encoder.int8.onnx").path,
-                        decoder = File(dir, "decoder.int8.onnx").path,
+                        encoder = pick("encoder.int8.onnx", "encoder.onnx"),
+                        decoder = pick("decoder.int8.onnx", "decoder.onnx"),
                         language = lang,
                         task = "transcribe",
                         tailPaddings = 1000,
                     ),
-                    tokens = File(dir, "tokens.txt").path,
+                    tokens = pick("tokens.txt"),
                     numThreads = 4,
                     provider = "cpu",
                     modelType = "whisper",

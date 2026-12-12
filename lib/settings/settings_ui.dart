@@ -1,3 +1,4 @@
+import 'package:video_player_app/core/reorder.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/core/material_you.dart';
 import 'package:video_player_app/core/widgets.dart';
 import 'package:video_player_app/about/about_widgets.dart' show standaloneBack;
+import 'package:video_player_app/mini/mini_preview.dart';
 
 class _SettingsCategory {
   const _SettingsCategory(this.icon, this.title, this.sub, this.build);
@@ -273,7 +275,7 @@ class MoreHub extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.info_outline),
               title: const Text('About'),
-              subtitle: Text('Video Player ${AboutInfo.displayVersionWithCpu}'),
+              subtitle: Text('Video Player ${AboutInfo.displayVersionWithCpu} · ${AboutInfo.channelName}'),
               onTap: () async {
                 await openPage(context, '/about', () => const AboutPage());
                 onChanged();
@@ -547,6 +549,15 @@ class _VideoSettingsState extends State<VideoSettings> {
             onChanged: (v) => set(() => s.alwaysHideNavBar = v),
           ),
           SwitchListTile(
+            title: const Text('Force always play'),
+            subtitle: const Text('Do not pause when another app uses media. May overlap other audio.'),
+            value: s.forceAlwaysPlay,
+            onChanged: (v) {
+              set(() => s.forceAlwaysPlay = v);
+              unawaited(AndroidBridge.setForceAlwaysPlay(v));
+            },
+          ),
+          SwitchListTile(
             title: const Text('Background play'),
             subtitle: const Text('Keeps audio going with a music-style notification when you leave the app'),
             value: s.backgroundPlay,
@@ -803,12 +814,34 @@ class _ThemeSettingsState extends State<ThemeSettings> {
               if (v != null) set(() => s.playlistStyle = v);
             },
           ),
+          const SizedBox(height: 24),
+          const Text('Mini player style', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          for (final e in const [
+            (MiniPlayerStyle.floating, 'Title card', 'Video + title and channel strip with play and close. Drag, pinch, park'),
+            (MiniPlayerStyle.docked, 'Bottom dock', 'Full-width bar above the nav. Drag up to open, down to close'),
+            (MiniPlayerStyle.pillDock, 'Pill dock', 'Floating rounded pill above the nav, video fills it. Slide up to open, down to close'),
+            (MiniPlayerStyle.tapOverlay, 'Tap overlay', 'Video only. Tap to show expand, close and playback controls'),
+            (MiniPlayerStyle.controlCard, 'Control card', 'Video + rewind / play / forward strip'),
+            (MiniPlayerStyle.classicCard, 'Classic card', 'The original card with the title and previous / play / next. Drag, pinch, park'),
+            (MiniPlayerStyle.cornerCard, 'Corner card', 'Video only with play and close on the corners'),
+          ])
+            RadioListTile<MiniPlayerStyle>(
+              contentPadding: EdgeInsets.zero,
+              value: e.$1,
+              groupValue: s.miniStyle,
+              secondary: MiniStylePreview(style: e.$1),
+              title: Text(e.$2),
+              subtitle: Text(e.$3),
+              onChanged: (v) {
+                if (v != null) set(() => s.miniStyle = v);
+              },
+            ),
         ],
       ),
     ));
   }
 }
-
 class EqualizerPage extends StatefulWidget {
   const EqualizerPage({super.key});
   @override
@@ -1156,7 +1189,7 @@ class _QuickActionsEditorState extends State<QuickActionsEditor> {
             key: ValueKey(id),
             value: enabled.contains(id),
             title: Text(AppSettings.allQuickActions[id] ?? id),
-            secondary: const Icon(Icons.drag_handle),
+            secondary: reorderDragHandle(i),
             onChanged: (v) async {
               setState(() {
                 if (v == true) {

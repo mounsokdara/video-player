@@ -20,6 +20,7 @@ class AudioFocusController(
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
     private var ducked = false
+    @Volatile var forceAlwaysPlay = false
 
     fun setPlaying(on: Boolean) {
         playing = on
@@ -39,11 +40,18 @@ class AudioFocusController(
                         ducked = false
                         emit("unduck")
                     }
-                    playing = false
-                    onPlaying(false)
-                    emit("pause")
+                    if (forceAlwaysPlay) {
+                        request()
+                    } else {
+                        playing = false
+                        onPlaying(false)
+                        emit("pause")
+                    }
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    if (forceAlwaysPlay) {
+                        return@post
+                    }
                     resumeOnFocusGain = playing
                     hasAudioFocus = false
                     if (ducked) {
@@ -55,6 +63,7 @@ class AudioFocusController(
                     emit("pause")
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (forceAlwaysPlay) return@post
                     if (!ducked) {
                         ducked = true
                         emit("duck")

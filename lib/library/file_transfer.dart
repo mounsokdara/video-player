@@ -4,16 +4,28 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 class PasteProgress {
-  const PasteProgress({this.name = '', this.done = 0, this.total = 0, this.item = 0, this.items = 0});
+  const PasteProgress({
+    this.name = '',
+    this.done = 0,
+    this.total = 0,
+    this.item = 0,
+    this.items = 0,
+    this.elapsedMs = 0,
+    this.bytesPerSec = 0,
+  });
   final String name;
   final int done;
   final int total;
   final int item;
   final int items;
+  final int elapsedMs;
+  final int bytesPerSec;
+  double get fraction => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
 }
 
 class PasteResult {
   int failed = 0;
+  String? failedPath;
   bool cancelled = false;
   final List<String> completedSources = [];
   final List<(String, String)> moved = [];
@@ -27,6 +39,8 @@ class PasteJob {
   bool _cancelled = false;
   bool get cancelled => _cancelled;
   final ValueNotifier<PasteProgress> progress = ValueNotifier(const PasteProgress());
+  final ValueNotifier<bool> hidden = ValueNotifier(false);
+  bool keepAwake = false;
   void cancel() => _cancelled = true;
 }
 
@@ -68,9 +82,19 @@ String _uniqueDest(String dir, String name, {required bool isDir}) {
 
 bool _exists(String path) => FileSystemEntity.typeSync(path, followLinks: false) != FileSystemEntityType.notFound;
 
-/// Copies or moves [sources] into [dir], reporting progress through [job] and stopping when it is cancelled.
-/// A cancelled or failed copy never leaves a half-written file or folder behind, and a move never deletes
-/// the source until the copy finished.
+Future<bool> dirIsWritable(String dir) async {
+  try {
+    final d = Directory(dir);
+    if (!await d.exists()) return false;
+    final probe = File(p.join(dir, '.vp_write_${DateTime.now().microsecondsSinceEpoch}'));
+    await probe.writeAsBytes(const [0], flush: true);
+    await probe.delete();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) async {
   final result = PasteResult();
   final totals = <String, int>{};
@@ -87,7 +111,17 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
   void tick(String name, int item, {bool force = false}) {
     if (!force && clock.elapsedMilliseconds - lastTick < 100) return;
     lastTick = clock.elapsedMilliseconds;
-    job.progress.value = PasteProgress(name: name, done: done, total: total, item: item, items: sources.length);
+    final ms = clock.elapsedMilliseconds.clamp(1, 1 << 30);
+    final bps = (done * 1000) ~/ ms;
+    job.progress.value = PasteProgress(
+      name: name,
+      done: done,
+      total: total,
+      item: item,
+      items: sources.length,
+      elapsedMs: ms,
+      bytesPerSec: bps,
+    );
   }
 
   Future<void> copyFile(File src, String dest, int item) async {
@@ -145,6 +179,7 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
     final isDir = FileSystemEntity.isDirectorySync(src);
     if (!isDir && !File(src).existsSync()) {
       result.failed++;
+      result.failedPath ??= src;
       continue;
     }
     if (isDir && (p.equals(src, dir) || p.isWithin(src, dir))) {
@@ -171,7 +206,6 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
         tick(p.basename(src), i + 1, force: true);
         continue;
       } catch (_) {
-        // Other volume: fall through to copy, then delete the source.
       }
     }
 
@@ -200,6 +234,7 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       removePartial(dest);
       result.copiedFiles.removeWhere((c) => c.$2 == dest || p.isWithin(dest, c.$2));
       result.failed++;
+      result.failedPath ??= dir;
     }
   }
   result.cancelled = job.cancelled;

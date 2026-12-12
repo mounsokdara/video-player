@@ -5,7 +5,6 @@ object NativeConstants {
     const val EVENTS = "app.videoplayer/events"
     const val EQ_RETRY_MS = 450L
     const val HIDE_RETRY_MS = 120L
-    const val EQ_BANDS = 10
     const val BASS_MAX = 1000
     const val SCAN_BUDGET = 2500
     const val HIDDEN_SCAN_BUDGET = 4000

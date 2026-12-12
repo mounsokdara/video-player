@@ -58,6 +58,9 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = packageVersionName
+        // Channel flag: false for GitHub / non-F-Droid, true for F-Droid builds.
+        // F-Droid builds must never request the package-installer permission.
+        buildConfigField("boolean", "isFdroid", "false")
 
         if (selectedAbis.isNotEmpty() && !splitPerAbi) {
             ndk {
@@ -71,6 +74,18 @@ android {
                 abiFilters.addAll(cmakeAbis)
                 arguments += listOf("-DANDROID_STL=c++_static")
             }
+        }
+    }
+
+    flavorDimensions += "channel"
+    productFlavors {
+        create("github") {
+            dimension = "channel"
+            buildConfigField("boolean", "isFdroid", "false")
+        }
+        create("fdroid") {
+            dimension = "channel"
+            buildConfigField("boolean", "isFdroid", "true")
         }
     }
 
@@ -99,6 +114,10 @@ android {
         includeInBundle = false
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {
@@ -113,12 +132,25 @@ android {
 }
 
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
+val archLabel = mapOf(
+    "armeabi-v7a" to "armeabi",
+    "arm64-v8a" to "arm64",
+    "x86_64" to "x86_64",
+    "x86" to "x86",
+)
 android.applicationVariants.configureEach {
     val variant = this
+    // Keep versionCodeOverride for split-per-abi / F-Droid builds.
+    // Do NOT set outputFileName here — Flutter's "build apk" step looks for the
+    // standard name (app-*-release.apk) and fails if Gradle renames the file.
+    // Final APK naming (Video_Player_[Version]_[Architecture]_b-[Channel]) is
+    // applied in the CI workflow after the Flutter build succeeds.
     variant.outputs.forEach { output ->
-        val abiVersionCode = abiCodes[output.filters.find { it.filterType == "ABI" }?.identifier]
+        val out = output as ApkVariantOutputImpl
+        val abiFilter = output.filters.find { it.filterType == "ABI" }?.identifier
+        val abiVersionCode = abiCodes[abiFilter]
         if (abiVersionCode != null) {
-            (output as ApkVariantOutputImpl).versionCodeOverride = variant.versionCode * 10 + abiVersionCode
+            out.versionCodeOverride = variant.versionCode * 10 + abiVersionCode
         }
     }
 }
