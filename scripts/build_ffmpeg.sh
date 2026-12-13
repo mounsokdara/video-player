@@ -7,16 +7,20 @@ SRC="$ROOT/.ffmpeg-src"
 TAG="n7.1"
 API=24
 
-NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
 if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then echo "Android NDK not found (set ANDROID_NDK_HOME)"; exit 1; fi
+ln -sfn "$NDK" "$ROOT/.ndk"
+NDK="$ROOT/.ndk"
+export GIT_CEILING_DIRECTORIES="$ROOT"
 TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
 echo "NDK=$NDK"
 
 ABIS=("$@")
 [ ${#ABIS[@]} -eq 0 ] && ABIS=(arm64-v8a armeabi-v7a x86_64)
 
-if [ ! -d "$SRC/.git" ]; then
+if [ ! -f "$SRC/configure" ]; then
   git clone --depth 1 --branch "$TAG" https://github.com/FFmpeg/FFmpeg.git "$SRC"
+  rm -rf "$SRC/.git"
 fi
 
 build_abi() {

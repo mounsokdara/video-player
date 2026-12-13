@@ -14,15 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install the pinned NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /tmp/ndk.log || { tail -20 /tmp/ndk.log; exit 1; }
       - name: Cache FFmpeg build
         id: ffcache
         uses: actions/cache@v4
         with:
           path: android/app/src/main/cpp/ffmpeg
-          key: ffmpeg-n7.1-api24-${{ hashFiles('scripts/build_ffmpeg.sh') }}
+          key: ffmpeg-n7.1-api24-ndk28.2.13676358-${{ hashFiles('scripts/build_ffmpeg.sh') }}
       - name: Build FFmpeg
         if: steps.ffcache.outputs.cache-hit != 'true'
-        run: bash scripts/build_ffmpeg.sh
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_ffmpeg.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ffmpeg-libs
@@ -199,7 +202,6 @@ jobs:
   build-fdroid:
     name: F-Droid ${{ matrix.abi }}
     runs-on: ubuntu-latest
-    needs: ffmpeg
     timeout-minutes: 60
     env:
       FD_APP: /home/vagrant/build/com.mounsokdara.video_player
@@ -213,11 +215,6 @@ jobs:
           - { abi: x86_64,      platform: android-x64,   digit: 3 }
     steps:
       - uses: actions/checkout@v4
-      - name: Download FFmpeg libs (decode-only)
-        uses: actions/download-artifact@v4
-        with:
-          name: ffmpeg-libs
-          path: android/app/src/main/cpp/ffmpeg
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -260,6 +257,14 @@ jobs:
             sleep $(( attempt * 20 ))
           done
           echo "::error::NDK $ndkVer could not be installed"; exit 1
+      - name: Build FFmpeg at the F-Droid path
+        working-directory: /home/vagrant/build/com.mounsokdara.video_player
+        run: |
+          [ -d "$ANDROID_HOME/ndk/28.2.13676358/toolchains" ] || { yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /tmp/ndk-pinned.log; } || { tail -5 /tmp/ndk-pinned.log; exit 1; }
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_ffmpeg.sh ${{ matrix.abi }} > /tmp/ffmpeg.log 2>&1 || {
+            { tail -n 6 /tmp/ffmpeg.log; grep -hiE 'error|not found|unable|fail' /tmp/ffmpeg.log .ffmpeg-src/build-*/ffbuild/config.log | tail -n 4; } | while IFS= read -r line; do echo "::error::${line:0:300}"; done
+            exit 1
+          }
       - name: Build (identical to the F-Droid recipe, no signing key present)
         working-directory: /home/vagrant/build/com.mounsokdara.video_player
         run: |
