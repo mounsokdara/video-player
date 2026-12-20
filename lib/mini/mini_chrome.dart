@@ -276,9 +276,6 @@ class MiniTitleBar extends StatelessWidget {
         height: MiniGeom.barH,
         child: LayoutBuilder(
           builder: (context, c) {
-            if (c.maxWidth < MiniGeom.compactW) {
-              return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [play, close]);
-            }
             return Padding(
               padding: const EdgeInsets.only(left: 12, right: 6),
               child: Row(

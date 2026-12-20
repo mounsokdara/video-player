@@ -4,7 +4,7 @@ project(swdecode C CXX)
 set(FF ${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/${ANDROID_ABI})
 
 add_library(swdecode SHARED swdecode.cpp)
-target_compile_options(swdecode PRIVATE -O3 -fvisibility=hidden -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.)
+target_compile_options(swdecode PRIVATE -O3 -fvisibility=hidden -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=. -ffile-prefix-map=${ANDROID_NDK}=ndk)
 target_link_libraries(swdecode android log m)
 target_link_options(swdecode PRIVATE -Wl,--build-id=none -Wl,-Bsymbolic -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 
