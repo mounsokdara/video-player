@@ -358,6 +358,11 @@ jobs:
           dispatch_token: ${{ secrets.fdroid_dispatch_token }}
           release_tag: v${{ steps.ver.outputs.name }}
         run: |
-          curl -fsS -X POST -H "Authorization: Bearer $dispatch_token" -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/mounsokdara/fdroid/dispatches \
-            -d "{\"event_type\":\"app-released\",\"client_payload\":{\"tag\":\"$release_tag\",\"commit\":\"$GITHUB_SHA\"}}"
+          for event_type in app-released app-sync; do
+            curl -fsS -X POST -H "Authorization: Bearer $dispatch_token" -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/mounsokdara/fdroid/dispatches \
+              -d "{\"event_type\":\"$event_type\",\"client_payload\":{\"tag\":\"$release_tag\",\"commit\":\"$GITHUB_SHA\"}}"
+            if [ "$event_type" = app-released ]; then
+              sleep 30
+            fi
+          done
