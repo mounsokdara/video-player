@@ -8,7 +8,9 @@ import 'package:video_player_app/about/update_check.dart';
 import 'package:video_player_app/about/developer_options.dart';
 import 'package:video_player_app/about/github_profile.dart';
 import 'package:video_player_app/about/licenses_page.dart';
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/core/insets.dart';
+import 'package:video_player_app/core/links.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/core/widgets.dart';
 import 'package:video_player_app/settings/settings.dart';
@@ -52,7 +54,7 @@ class _AboutPageState extends State<AboutPage> {
   @override
   Widget build(BuildContext context) {
     final bottom = SystemBars.bottomInset(context);
-    return SystemBarSafeZone(child: Scaffold(
+    return ThemeStatusBarIcons(child: SystemBarSafeZone(child: Scaffold(
       body: CustomScrollView(slivers: [
         SliverAppBar(pinned: true, leading: standaloneBack(context), title: const Text('About')),
         SliverToBoxAdapter(
@@ -118,7 +120,7 @@ class _AboutPageState extends State<AboutPage> {
           ),
         ),
       ]),
-    ));
+    )));
   }
 }
 
@@ -158,7 +160,10 @@ class _AuthorCardState extends State<_AuthorCard> {
   static const _avatarSize = 112.0;
   late final Future<GithubProfile?> _profile = GithubProfile.load(AboutInfo.githubLogin);
 
-  Widget _avatar(ColorScheme cs, String? url, String letter) {
+  Widget _avatar(ColorScheme cs, String? url, String letter, {required bool loading}) {
+    Widget skeleton() => const Skeleton(
+          child: SkeletonBox(width: _avatarSize, height: _avatarSize, radius: _avatarSize / 2),
+        );
     Widget fallback() => Container(
           width: _avatarSize,
           height: _avatarSize,
@@ -166,6 +171,7 @@ class _AuthorCardState extends State<_AuthorCard> {
           decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle),
           child: Text(letter, style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, color: cs.onPrimary)),
         );
+    if (loading) return skeleton();
     if (url == null) return fallback();
     return ClipOval(
       child: Image.network(
@@ -174,7 +180,8 @@ class _AuthorCardState extends State<_AuthorCard> {
         height: _avatarSize,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => fallback(),
-        loadingBuilder: (_, child, p) => p == null ? child : fallback(),
+        // Stays a skeleton until the first frame is decoded, so there is no blank gap.
+        frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : skeleton(),
       ),
     );
   }
@@ -197,7 +204,8 @@ class _AuthorCardState extends State<_AuthorCard> {
               final p = snap.data;
               final name = p?.name ?? AboutInfo.author;
               return Column(children: [
-                _avatar(cs, p?.avatarUrl, name[0].toUpperCase()),
+                _avatar(cs, p?.avatarUrl, name[0].toUpperCase(),
+                    loading: snap.connectionState == ConnectionState.waiting),
                 const SizedBox(height: 16),
                 Text(name,
                     textAlign: TextAlign.center,

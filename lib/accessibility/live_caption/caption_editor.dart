@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:video_player_app/accessibility/live_caption/caption_files.dart';
 import 'package:video_player_app/accessibility/live_caption/live_caption_controller.dart';
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/settings/settings.dart';
@@ -164,7 +165,7 @@ class _CaptionEditorPageState extends State<CaptionEditorPage> {
           ],
         ),
         body: cues == null
-            ? const Center(child: CircularProgressIndicator())
+            ? ListView.builder(itemCount: 8, itemBuilder: (_, _) => const ListTile(title: LabelSkeleton()))
             : cues.isEmpty
                 ? const Center(
                     child: Padding(

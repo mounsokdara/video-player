@@ -228,3 +228,22 @@ class SystemBarObserver extends NavigatorObserver {
     }
   }
 }
+
+/// Keeps the status and navigation bar icons readable on this page: dark icons on a light theme, light icons on a dark one.
+class ThemeStatusBarIcons extends StatelessWidget {
+  const ThemeStatusBarIcons({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final onTop = ModalRoute.of(context)?.isCurrent ?? true;
+    if (onTop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        SystemBars.apply(icons: dark ? Brightness.light : Brightness.dark, contrast: true, hide: false);
+      });
+    }
+    return child;
+  }
+}

@@ -105,6 +105,10 @@ class AppSettings {
 
   static const defaultQuickActions = <String>['screenshot', 'background', 'speed'];
 
+  static const liveCaptionDescription =
+      'An AI model running locally on your device transcribes familiar sounds into text.\n'
+      'The transcription speed depends on your hardware acceleration.';
+
   static const allQuickActions = <String, String>{
     'speed': 'Speed',
     'background': 'Background',

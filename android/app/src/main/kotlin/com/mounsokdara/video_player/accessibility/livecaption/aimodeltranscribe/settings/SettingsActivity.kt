@@ -21,15 +21,21 @@ class SettingsActivity : ClassicActivity() {
             startActivity(Intent(this, DefaultLangActivity::class.java))
         }
         cacheRow = addRow("Caption cache", null, null) {
-            AlertDialog.Builder(this)
-                .setTitle("Clear caption cache?")
-                .setMessage("Saved captions are removed. They are extracted again when you watch the video.")
-                .setPositiveButton("Clear") { _, _ ->
-                    CaptionCache.clear(this)
-                    refresh()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+            val (count, bytes) = CaptionCache.stats(this)
+            if (count == 0) {
+                snack("Caption cache is already empty")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Clear caption cache?")
+                    .setMessage("Saved captions are removed. They are extracted again when you watch the video.")
+                    .setPositiveButton("Clear") { _, _ ->
+                        CaptionCache.clear(this)
+                        refresh()
+                        snack("Caption cache cleared, $count video(s), ${bytes / 1024} KB")
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
         }
         refresh()
     }

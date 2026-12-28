@@ -1,11 +1,12 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as pth;
-import 'package:share_plus/share_plus.dart';
 
+import 'package:video_player_app/library/file_transfer.dart';
+import 'package:video_player_app/library/paste_dialog.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/native/android_bridge.dart';
@@ -100,7 +101,12 @@ Future<void> showAccessFailed(BuildContext context, String action, String path) 
     message: 'There are no permissions to access the $path. If you think this file is not a system directory click here to allow access',
     behavior: SnackBarBehavior.floating,
     actionLabel: 'Allow',
-    onActionPressed: () => AndroidBridge.openFolderAccess(path),
+    onActionPressed: () async {
+      final opened = await AndroidBridge.openFolderAccess(path);
+      if (!opened && context.mounted) {
+        SlideSnackBar.show(context, message: 'Could not open the folder access screen', behavior: SnackBarBehavior.floating);
+      }
+    },
     duration: const Duration(seconds: 8),
   );
 }
@@ -584,7 +590,9 @@ Future<void> showItemsMenu(
           final ok = !appSettings.confirmDelete ||
               await confirm(context, single && folders.isEmpty && files.isEmpty ? 'Delete this video?' : 'Delete $what?', detail);
           if (ok != true || !context.mounted) return;
-          final done = await deleteWithProgress(context, paths: [...folders, ...files], videos: direct);
+          final guard = await guardRootDelete(context, paths: [...folders, ...files], videos: direct);
+          if (guard == null || !context.mounted) return;
+          final done = await deleteWithProgress(context, paths: guard.paths, videos: guard.videos);
           if (!context.mounted) return;
           if (!done) {
             showAllFilesFailed(context, 'Delete');
@@ -744,8 +752,41 @@ Future<bool> confirm(BuildContext context, String title, String body) async {
   return v ?? false;
 }
 
-Future<String?> promptText(BuildContext context, String title, String initial, {String? error}) async {
+/// The one place that tells the user a file name is too long.
+/// With a [fieldError] (a text field on screen) the message is shown under that field;
+/// without one it is shown in a snackbar.
+void notifyNameTooLong(BuildContext context, {ValueNotifier<String?>? fieldError}) {
+  if (fieldError != null) {
+    fieldError.value = nameTooLongMessage;
+    return;
+  }
+  SlideSnackBar.show(context, message: nameTooLongMessage);
+}
+
+/// Rejects any edit that would push the text over [maxBytes] UTF-8 bytes and calls [onTooLong].
+class _MaxBytesFormatter extends TextInputFormatter {
+  _MaxBytesFormatter(this.maxBytes, this.onTooLong);
+  final int maxBytes;
+  final VoidCallback onTooLong;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (utf8Bytes(newValue.text) <= maxBytes) return newValue;
+    onTooLong();
+    return oldValue;
+  }
+}
+
+Future<String?> promptText(BuildContext context, String title, String initial, {String? error, int? maxBytes}) async {
   final c = TextEditingController(text: initial);
+  // Message shown under the field (the byte limit notice). Cleared by the next accepted edit.
+  final fieldError = ValueNotifier<String?>(null);
+  var lastText = c.text;
+  c.addListener(() {
+    if (c.text == lastText) return;
+    lastText = c.text;
+    if (fieldError.value != null) fieldError.value = null;
+  });
   try {
     return await showModalBottomSheet<String>(
       context: context,
@@ -755,6 +796,14 @@ Future<String?> promptText(BuildContext context, String title, String initial, {
       builder: (ctx) {
         final insets = MediaQuery.viewInsetsOf(ctx);
         final pad = SystemBars.rawOf(context);
+        void submit() {
+          if (maxBytes != null && utf8Bytes(c.text) > maxBytes) {
+            notifyNameTooLong(ctx, fieldError: fieldError);
+            return;
+          }
+          Navigator.pop(ctx, c.text);
+        }
+
         return Padding(
           padding: EdgeInsets.fromLTRB(20, 4, 20, 16 + insets.bottom + pad.bottom),
           child: Column(
@@ -763,12 +812,24 @@ Future<String?> promptText(BuildContext context, String title, String initial, {
             children: [
               Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               const SizedBox(height: 12),
-              TextField(
-                controller: c,
-                autofocus: true,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(border: const OutlineInputBorder(), errorText: error, errorMaxLines: 3),
-                onSubmitted: (v) => Navigator.pop(ctx, v),
+              ListenableBuilder(
+                listenable: Listenable.merge([c, fieldError]),
+                builder: (_, _) => TextField(
+                  controller: c,
+                  autofocus: true,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                    errorText: fieldError.value ?? error,
+                    errorMaxLines: 3,
+                    counterText: maxBytes == null ? null : '${utf8Bytes(c.text)}/$maxBytes bytes',
+                  ),
+                  inputFormatters: [
+                    if (maxBytes != null)
+                      _MaxBytesFormatter(maxBytes, () => notifyNameTooLong(ctx, fieldError: fieldError)),
+                  ],
+                  onSubmitted: (_) => submit(),
+                ),
               ),
               const SizedBox(height: 12),
               Row(
@@ -776,7 +837,7 @@ Future<String?> promptText(BuildContext context, String title, String initial, {
                 children: [
                   TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
                   const SizedBox(width: 8),
-                  FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Save')),
+                  FilledButton(onPressed: submit, child: const Text('Save')),
                 ],
               ),
             ],
@@ -795,13 +856,36 @@ Future<String?> promptRename(BuildContext context, String path, {bool isDir = fa
   var initial = current;
   String? error;
   while (true) {
-    final input = await promptText(context, 'Rename', initial, error: error);
+    final input = await promptText(context, 'Rename', initial, error: error, maxBytes: maxNameBytes);
     if (input == null) return null;
     final name = input.trim();
     if (name == current) return null;
     error = renameError(name, current, isDir: isDir);
-    if (error == null && (File(pth.join(dir, name)).existsSync() || Directory(pth.join(dir, name)).existsSync())) {
-      error = 'A file or folder with this name already exists';
+    if (error == null) {
+      final target = pth.join(dir, name);
+      if (File(target).existsSync() || Directory(target).existsSync()) {
+        final keepName = keepBothName(dir, name, isDir: isDir);
+        final choice = await askConflictDialog(context, name, canKeepBoth: keepName != null);
+        if (!context.mounted) return null;
+        switch (choice.action) {
+          case ConflictAction.cancel:
+          case ConflictAction.skip:
+            return null;
+          case ConflictAction.replace:
+            try {
+              if (FileSystemEntity.isDirectorySync(target)) {
+                Directory(target).deleteSync(recursive: true);
+              } else {
+                File(target).deleteSync();
+              }
+            } catch (_) {
+              return null;
+            }
+            return name;
+          case ConflictAction.keepBoth:
+            return keepName;
+        }
+      }
     }
     if (error == null) return name;
     initial = name;
@@ -831,4 +915,67 @@ Future<void> openPage(BuildContext context, String route, Widget Function() fall
   if (await AndroidBridge.openRoute(route)) return;
   if (!context.mounted) return;
   await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => fallback()));
+}
+
+
+class SplitSwitchTile extends StatelessWidget {
+  const SplitSwitchTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.value,
+    required this.onOpen,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final bool value;
+  final VoidCallback onOpen;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: onOpen,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, color: scheme.onSurface),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurface)),
+                          const SizedBox(height: 4),
+                          Text(description, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          VerticalDivider(width: 1, thickness: 1, indent: 14, endIndent: 14, color: scheme.outlineVariant),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Center(child: Switch(value: value, onChanged: onChanged)),
+          ),
+        ],
+      ),
+    );
+  }
 }

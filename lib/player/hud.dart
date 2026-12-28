@@ -246,7 +246,11 @@ class _HudEditorPageState extends State<HudEditorPage> {
                   height: _fabs[i].size,
                   child: GestureDetector(
                     onPanStart: (_) => setState(() => _active = i),
-                    onPanUpdate: (d) => _replace(i, HudLayer.moved(_fabs[i], d.delta, area, EdgeInsets.zero)),
+                    onPanUpdate: (d) {
+                      // A drag can outlive its button: it may be deleted before the next rebuild.
+                      if (_active != i || i >= _fabs.length) return;
+                      _replace(i, HudLayer.moved(_fabs[i], d.delta, area, EdgeInsets.zero));
+                    },
                     child: Container(
                       foregroundDecoration: _active == i ? BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 3)) : null,
                       child: HudLayer.button(_fabs[i], () => setState(() => _active = i)),

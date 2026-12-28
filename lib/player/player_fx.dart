@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
@@ -11,13 +10,20 @@ TapZone tapZoneFor(Offset pos, Size size) {
   return TapZone.middle;
 }
 
+// Effects are timed against this clock, not against the widget that draws them. When the stage is
+// rebuilt (minimize/maximize, resume) a new widget picks up at the right point or is dropped; it never
+// starts the animation again from zero.
+final Stopwatch _fxClock = Stopwatch()..start();
+int _fxNowMs() => _fxClock.elapsedMilliseconds;
+
 class RippleSpec {
   RippleSpec({
     required this.id,
     required this.local,
     required this.radius,
     required this.zone,
-  });
+  }) : startMs = _fxNowMs();
+  final int startMs;
   final int id;
   final Offset local;
   final double radius;
@@ -25,7 +31,8 @@ class RippleSpec {
 }
 
 class MidBurst {
-  MidBurst({required this.id, required this.playing});
+  MidBurst({required this.id, required this.playing}) : startMs = _fxNowMs();
+  final int startMs;
   final int id;
   final bool playing;
 }
@@ -125,6 +132,7 @@ class PlayerRippleLayer extends StatelessWidget {
           for (final b in midBursts)
             _PlayPauseBurst(
               key: ValueKey(b.id),
+              startMs: b.startMs,
               playing: b.playing,
               wide: size.width >= 700,
               onDone: () => onMidDone(b.id),
@@ -170,18 +178,25 @@ class _RippleBlob extends StatefulWidget {
 
 class _RippleBlobState extends State<_RippleBlob> with SingleTickerProviderStateMixin {
   late final AnimationController _c;
+  bool _expired = false;
 
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(
-      vsync: this,
-      duration: widget.reduceMotion ? Duration.zero : const Duration(milliseconds: 1150),
-    );
+    final total = widget.reduceMotion ? 0 : 1150;
+    _c = AnimationController(vsync: this, duration: Duration(milliseconds: total));
     _c.addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     });
-    _c.forward();
+    final age = _fxNowMs() - widget.spec.startMs;
+    if (age >= total) {
+      _expired = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onDone();
+      });
+    } else {
+      _c.forward(from: age / total);
+    }
   }
 
   @override
@@ -192,6 +207,7 @@ class _RippleBlobState extends State<_RippleBlob> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
+    if (_expired) return const SizedBox.shrink();
     final spec = widget.spec;
     final d = spec.radius * 2;
     return Positioned(
@@ -374,7 +390,8 @@ class _Chevrons extends StatelessWidget {
 }
 
 class _PlayPauseBurst extends StatefulWidget {
-  const _PlayPauseBurst({super.key, required this.playing, required this.wide, required this.onDone});
+  const _PlayPauseBurst({super.key, required this.startMs, required this.playing, required this.wide, required this.onDone});
+  final int startMs;
   final bool playing;
   final bool wide;
   final VoidCallback onDone;
@@ -384,16 +401,26 @@ class _PlayPauseBurst extends StatefulWidget {
 }
 
 class _PlayPauseBurstState extends State<_PlayPauseBurst> with SingleTickerProviderStateMixin {
+  static const _totalMs = 900;
   late final AnimationController _c;
+  bool _expired = false;
 
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: _totalMs));
     _c.addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     });
-    _c.forward();
+    final age = _fxNowMs() - widget.startMs;
+    if (age >= _totalMs) {
+      _expired = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onDone();
+      });
+    } else {
+      _c.forward(from: age / _totalMs);
+    }
   }
 
   @override
@@ -404,6 +431,7 @@ class _PlayPauseBurstState extends State<_PlayPauseBurst> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
+    if (_expired) return const SizedBox.shrink();
     final box = widget.wide ? 104.0 : 88.0;
     final barW = widget.wide ? 11.0 : 9.0;
     final barH = widget.wide ? 38.0 : 32.0;

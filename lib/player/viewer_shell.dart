@@ -22,6 +22,7 @@ class ViewerShell extends StatefulWidget {
 class _ViewerShellState extends State<ViewerShell> {
   StreamSubscription<Map<String, dynamic>>? _events;
   bool _opened = false;
+  bool _playerShown = false;
   bool _closing = false;
 
   @override
@@ -93,17 +94,22 @@ class _ViewerShellState extends State<ViewerShell> {
     );
     if (!mounted) return;
     _opened = true;
-    await Navigator.of(context).pushReplacement(
-      PlayerSlideRoute(
-        page: PlayerPage(
-          playlist: [item],
-          index: 0,
-          onChanged: () {},
-          externalViewer: true,
-          onExternalExit: _exit,
-        ),
+    final route = PlayerSlideRoute(
+      page: PlayerPage(
+        playlist: [item],
+        index: 0,
+        onChanged: () {},
+        externalViewer: true,
+        onExternalExit: _exit,
       ),
     );
+    // The shell stays under the player so it keeps listening: a second video from another app replaces the first.
+    if (_playerShown) {
+      await Navigator.of(context).pushReplacement(route);
+    } else {
+      _playerShown = true;
+      await Navigator.of(context).push(route);
+    }
   }
 
   Future<void> _exit() async {

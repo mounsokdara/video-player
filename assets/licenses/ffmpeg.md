@@ -1,4 +1,14 @@
-                  GNU LESSER GENERAL PUBLIC LICENSE
+# FFmpeg
+
+Used for: Software video decoding (HEVC and H.264)
+
+License: LGPL-2.1 or later
+
+Source: https://github.com/FFmpeg/FFmpeg (tag n7.1, built with scripts/build_ffmpeg.sh)
+
+---
+
+GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999
 
  Copyright (C) 1991, 1999 Free Software Foundation, Inc.

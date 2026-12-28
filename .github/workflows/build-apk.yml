@@ -76,7 +76,7 @@ jobs:
           flutter-version: "3.47.2"
           channel: stable
           cache: true
-      - run: node scripts/gen-assets.mjs
+      - run: bash scripts/gen-assets.sh
       - run: flutter pub get
       - name: Install NDK from Flutter
         run: |
@@ -236,6 +236,7 @@ jobs:
           sudo mkdir -p /home/vagrant/build/srclib
           sudo chown -R "$USER" /home/vagrant
           rsync -a --exclude=.github "$GITHUB_WORKSPACE"/ "$FD_APP"/
+          cd "$FD_APP" && bash scripts/gen-assets.sh
       - name: Flutter SDK exactly like the F-Droid recipe (git checkout of the pinned version)
         run: |
           FV=$(sed -n -E 's/.*flutter-version:[[:space:]]*"?([0-9.]+).*/\1/p' .github/workflows/build-apk.yml | head -n1)
@@ -268,10 +269,32 @@ jobs:
       - name: Build (identical to the F-Droid recipe, no signing key present)
         working-directory: /home/vagrant/build/com.mounsokdara.video_player
         run: |
+          set +e
           export PUB_CACHE="$FD_APP/.pub-cache"
-          bash scripts/patch-jni-build-id.sh
-          "$FD_FLUTTER/bin/flutter" build apk --release --flavor fdroid --split-per-abi --target-platform ${{ matrix.platform }} \
-            --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut -d+ -f1 version.txt) --dart-define=APP_BUILD=$(cut -d+ -f2 version.txt | tr -d '[:space:]')
+          bash scripts/patch-jni-build-id.sh || exit 1
+          CMD=("$FD_FLUTTER/bin/flutter" build apk --release --flavor fdroid --split-per-abi --target-platform ${{ matrix.platform }}
+            --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut -d+ -f1 version.txt) --dart-define=APP_BUILD=$(cut -d+ -f2 version.txt | tr -d '[:space:]'))
+          # The Gradle plugin portal sometimes answers "not found" or 429 for a plugin that exists; the
+          # same command succeeds a minute later, so retry only for that and fail at once on real errors.
+          code=1
+          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt"
+            "${CMD[@]}" 2>&1 | tee /tmp/build.log
+            code=${PIPESTATUS[0]}
+            if [ "$code" -eq 0 ]; then
+              break
+            fi
+            if grep -qE "org.gradle.kotlin.kotlin-dsl|was not found in any of the following sources|Too Many Requests|status code 429|Could not GET|Could not resolve io.flutter" /tmp/build.log; then
+              echo "Transient network/rate-limit failure; waiting then retrying"
+              sleep $((attempt * 45))
+              continue
+            fi
+            break
+          done
+          if [ "$code" -ne 0 ]; then
+            grep -n -E "^e: |error:|FAILURE|What went wrong|Execution failed|AAPT|not found|Unresolved|Could not|not supported" /tmp/build.log | head -15 | while IFS= read -r l; do echo "::error::${l:0:480}"; done
+          fi
+          exit $code
       - name: Check versionCode and that no runner path leaked into the app
         working-directory: /home/vagrant/build/com.mounsokdara.video_player
         run: |
@@ -341,6 +364,12 @@ jobs:
         run: |
           echo "name=$(cut -d+ -f1 version.txt | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
           ls -lh dist
+      - name: Point the version tag at the commit being released
+        env:
+          release_tag: v${{ steps.ver.outputs.name }}
+        run: |
+          git tag -f "$release_tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$release_tag"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.name }}

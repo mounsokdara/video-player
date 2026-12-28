@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:battery_plus/battery_plus.dart';
@@ -9,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:screen_brightness/screen_brightness.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player_app/library/delete_progress.dart';
 import 'package:video_player_app/accessibility/live_caption/live_caption_overlay.dart';
@@ -18,13 +16,13 @@ import 'package:volume_controller/volume_controller.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'package:video_player_app/native/android_bridge.dart';
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/core/crash.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/core/developer_log.dart';
 import 'package:video_player_app/player/hud.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/library/library.dart';
-import 'package:video_player_app/main.dart' show library;
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/player/render_sheet.dart';
 import 'package:video_player_app/player/player_dock.dart';
@@ -62,6 +60,9 @@ class PlayerPage extends StatefulWidget {
 }
 
 class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  bool _inPip = false;
+  // Sits above every page, sheet and dialog, so the PiP window only ever shows the video.
+  OverlayEntry? _pipEntry;
   late int index;
   PlaybackEngine? vc;
   bool ready = false;
@@ -107,6 +108,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   Timer? _zoomHudTimer;
   Offset? _tapPos;
   bool _chromeHeld = false;
+  // True while a full page is open on top: the player must not hide controls or system bars then.
+  bool _covered = false;
   bool _uiBeforeTap = true;
   final _ripples = <RippleSpec>[];
   int _rippleSeq = 0;
@@ -262,7 +265,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     });
     persistTimer = Timer.periodic(const Duration(seconds: 4), (_) => _persistProgress());
     events = AndroidBridge.events().listen((e) {
-      if (e['type'] == 'media') {
+      if (e['type'] == 'pip') {
+        if (mounted) _setPip(e['on'] == true);
+      } else if (e['type'] == 'media') {
         switch (e['action']) {
           case 'play':
             if (PlaybackSession.away && !appSettings.backgroundPlay) break;
@@ -289,10 +294,44 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     });
   }
 
+  void _setPip(bool on) {
+    if (on == _inPip) return;
+    if (on) {
+      final overlay = Navigator.of(context, rootNavigator: true).overlay;
+      if (overlay == null) return;
+      setState(() => _inPip = true);
+      final entry = OverlayEntry(
+        builder: (context) => Material(color: Colors.black, child: _pipStage(vc, MediaQuery.sizeOf(context))),
+      );
+      _pipEntry = entry;
+      overlay.insert(entry);
+    } else {
+      setState(() => _inPip = false);
+      _removePipEntry();
+    }
+  }
+
+  void _removePipEntry() {
+    _pipEntry?.remove();
+    _pipEntry = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     DeveloperLog.lifecycle('state=${state.name}');
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      // Drop tap effects so none of them is drawn again when the player comes back.
+      if (mounted) {
+        setState(() {
+          _ripples.clear();
+          _activeRipples = 0;
+          _midBursts.clear();
+          _midHide?.cancel();
+          _midOn = false;
+          _resetSide('left');
+          _resetSide('right');
+        });
+      }
       _persistProgress();
       unawaited(PlaybackSession.onAway(
         engine: vc,
@@ -364,7 +403,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   void _applySystemUi() {
-    if (!_full) return;
+    if (!_full || _covered) return;
     SystemBars.alwaysHide = appSettings.alwaysHideNavBar;
     final sheetOpen = SystemBars.popupCount > 0;
     final hide = !sheetOpen && !_watch && (appSettings.alwaysHideNavBar || !showUi);
@@ -627,7 +666,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       }
       if (mounted) setState(() => ready = false);
       if (mounted && gen == _playerGen) {
-        final missing = PlaybackSession.isMissingOpenError(e) || PlaybackSession.isMissingSource(item.path);
+        final unsupported = PlaybackSession.isUnsupportedFile(e, item.path);
+        final missing = !unsupported && (PlaybackSession.isMissingOpenError(e) || PlaybackSession.isMissingSource(item.path));
         if (missing) {
           PlaybackSession.markDeleted([item.path]);
         } else {
@@ -636,7 +676,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         _openFails++;
         if (_openFails < list.length && appSettings.playMode != PlayMode.noAutoplay) {
           await _next();
-        } else if (!missing) {
+        } else if (!missing && !unsupported) {
           CrashLog.record('PLAY', '$e', s);
         }
       }
@@ -784,12 +824,40 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
 
   void _armHide() {
     hideTimer?.cancel();
-    if (locked || _chromeHeld || _scrub != null) return;
+    if (locked || _covered || _chromeHeld || _scrub != null) return;
     hideTimer = Timer(const Duration(seconds: 4), () {
       if (mounted && _full && (vc?.value.isPlaying ?? false) && !locked && !_chromeHeld && _scrub == null) {
         _setUi(false);
       }
     });
+  }
+
+  Future<void> _openOverPlayer(Widget page) async {
+    _covered = true;
+    hideTimer?.cancel();
+    // Otherwise the system UI callback hides the navigation bar again on the new page.
+    SystemBars.alwaysHide = false;
+    try {
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+    } finally {
+      _covered = false;
+      if (mounted) {
+        setState(() => showUi = !locked);
+        _applySystemUi();
+        _armHide();
+      }
+    }
+  }
+
+  Future<void> _openEqualizer() async {
+    try {
+      await CrashLog.breadcrumb('Open equalizer');
+      if (!mounted) return;
+      await _openOverPlayer(const EqualizerPage());
+      await _applyEq();
+    } catch (e, s) {
+      CrashLog.record('EQ', '$e', s);
+    }
   }
 
   void _holdChrome(bool on) {
@@ -802,6 +870,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
   }
 
   void _flash(String text) {
+    if (!mounted) return;
     setState(() => overlay = text);
     overlayTimer?.cancel();
     overlayTimer = Timer(const Duration(milliseconds: 700), () {
@@ -969,6 +1038,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     AndroidBridge.setPlaying(false);
     AndroidBridge.setPipEnabled(false);
     AndroidBridge.setOrientation('none');
+    _removePipEntry();
     SystemBars.alwaysHide = false;
     SystemBars.setStrip(SystemBars.homeStrip);
     SystemBars.apply(icons: Brightness.light, contrast: true, hide: false);
@@ -1032,7 +1102,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     final pad = MediaQuery.viewPaddingOf(context);
     final dockLink = widget.dock;
     final Widget body;
-    if (dockLink != null && dockLink.closing) {
+    if (_inPip) {
+      // The video lives in the overlay entry while in PiP, redraw it when the player changes.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pipEntry?.markNeedsBuild());
+      body = const ColoredBox(color: Colors.black);
+    } else if (dockLink != null && dockLink.closing) {
       body = const ColoredBox(color: Colors.black);
     } else if (dockLink != null && dockLink.open.value < 0.35) {
       body = _dockStage(c, size);
@@ -1078,12 +1152,34 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       if (c != null && c.video != null) {
         inner = _video(c, Size(math.max(size.width, 1.0), math.max(size.height, 1.0)), mini: true);
       } else {
-        inner = const Center(child: CircularProgressIndicator());
+        inner = const VideoLoading();
       }
     } catch (_) {
       inner = const SizedBox.shrink();
     }
     return ColoredBox(color: Colors.black, child: inner);
+  }
+
+  /// The system picture-in-picture window: video and caption text only.
+  Widget _pipStage(PlaybackEngine? c, Size size) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(
+          color: Colors.black,
+          child: c != null && c.video != null
+              ? _video(c, size, mini: true, fitAs: AspectMode.fit)
+              : const VideoLoading(),
+        ),
+        if (appSettings.liveCaption)
+          Positioned(
+            left: 4,
+            right: 4,
+            bottom: 4,
+            child: LiveCaptionOverlay(path: item.path, position: _posTick, compact: true, textOnly: true),
+          ),
+      ],
+    );
   }
 
   Widget _fullScaffold(PlaybackEngine? c, Size size, EdgeInsets pad) {
@@ -1355,7 +1451,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
           return _video(c, Size(w, h));
         }
       } catch (_) {}
-      return const Center(child: CircularProgressIndicator());
+      return const VideoLoading();
     }
 
     final frame = videoBox != null
@@ -1421,6 +1517,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                     if (await Vibration.hasVibrator()) Vibration.vibrate(duration: 20);
                   } catch (_) {}
                 }
+                if (!mounted) return;
                 setState(() {});
               },
               onLongPressEnd: !g
@@ -1440,6 +1537,28 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                 child: frame,
               ),
             ),
+            ),
+            // Above the video, below every control, HUD and chip.
+            PlayerRippleLayer(
+              size: size,
+              ripples: _ripples,
+              leftCount: _leftCount,
+              rightCount: _rightCount,
+              leftOn: _leftOn,
+              rightOn: _rightOn,
+              midBursts: _midBursts,
+              reduceMotion: appSettings.reduceMotion,
+              onRippleDone: (id) {
+                if (!mounted) return;
+                setState(() {
+                  _ripples.removeWhere((e) => e.id == id);
+                  _activeRipples = (_activeRipples - 1).clamp(0, 99);
+                });
+              },
+              onMidDone: (id) {
+                if (!mounted) return;
+                setState(() => _midBursts.removeWhere((e) => e.id == id));
+              },
             ),
             if (speeding)
               const IgnorePointer(
@@ -1525,27 +1644,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
                 ),
               ),
             if (_scrub != null && !(showUi && !locked)) _seekHud(c, pad),
-            PlayerRippleLayer(
-              size: size,
-              ripples: _ripples,
-              leftCount: _leftCount,
-              rightCount: _rightCount,
-              leftOn: _leftOn,
-              rightOn: _rightOn,
-              midBursts: _midBursts,
-              reduceMotion: appSettings.reduceMotion,
-              onRippleDone: (id) {
-                if (!mounted) return;
-                setState(() {
-                  _ripples.removeWhere((e) => e.id == id);
-                  _activeRipples = (_activeRipples - 1).clamp(0, 99);
-                });
-              },
-              onMidDone: (id) {
-                if (!mounted) return;
-                setState(() => _midBursts.removeWhere((e) => e.id == id));
-              },
-            ),
           ],
     );
   }
@@ -1822,11 +1920,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       ),
     );
   }
-  Widget _video(PlaybackEngine c, Size screen, {bool mini = false}) {
+  Widget _video(PlaybackEngine c, Size screen, {bool mini = false, AspectMode? fitAs}) {
     if (_handedOff) return const ColoredBox(color: Colors.black);
     try {
       if (!c.hasPlayer || c.video == null) {
-        return const SizedBox.expand(child: Center(child: CircularProgressIndicator()));
+        return const VideoLoading();
       }
     } catch (_) {
       return const SizedBox.expand();
@@ -1841,7 +1939,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       vw = 16;
       vh = 9;
     }
-    player = VlcFit(visW: vw, visH: vh, screen: screen, mode: mini ? AspectMode.zoom : aspect, child: player);
+    player = VlcFit(visW: vw, visH: vh, screen: screen, mode: fitAs ?? (mini ? AspectMode.zoom : aspect), child: player);
     final w = screen.width <= 0 ? 1.0 : screen.width;
     final h = screen.height <= 0 ? 1.0 : screen.height;
     player = SizedBox(width: w, height: h, child: player);
@@ -1899,11 +1997,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
               CrashLog.record('EQ', '$e', s);
             }
           },
-          onLongPress: () async {
-            CrashLog.breadcrumb('Open equalizer');
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => const EqualizerPage()));
-            await _applyEq();
-          },
+          onLongPress: _openEqualizer,
           icon: Icon(Icons.equalizer, color: appSettings.eqEnabled ? Colors.white : Colors.white54),
         );
       case 'playlist':
@@ -2254,15 +2348,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       case 'ab':
         _cycleAb();
       case 'eq':
-        try {
-          await CrashLog.breadcrumb('Open equalizer');
-          if (mounted) {
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => const EqualizerPage()));
-            await _applyEq();
-          }
-        } catch (e, s) {
-          CrashLog.record('EQ', '$e', s);
-        }
+        await _openEqualizer();
       case 'volume':
         await _volumeSheet();
       case 'caption':
@@ -2321,10 +2407,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
         unawaited(_seekBy(appSettings.seekStepSeconds));
       case 'quickbar':
         if (mounted) {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => QuickActionsEditor(onChanged: () { if (mounted) setState(() {}); })),
-          );
+          await _openOverPlayer(QuickActionsEditor(onChanged: () { if (mounted) setState(() {}); }));
         }
       case 'share':
         await AndroidBridge.sharePaths([item.path]);
@@ -2390,6 +2473,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       await Permission.notification.request();
     } catch (_) {}
     await PlaybackSession.syncNotification(engine: vc, title: item.title, artist: item.folderName);
+    if (!mounted) return;
     setState(() {});
     _flash(on ? 'Background play on' : 'Background play off');
   }
@@ -2404,6 +2488,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
     } else {
       await AndroidBridge.setPipEnabled(on && playing);
     }
+    if (!mounted) return;
     _flash(on ? (playing ? 'PIP on' : 'PIP starts when a video is playing') : 'PIP off');
     setState(() {});
   }
@@ -2439,12 +2524,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver, Si
       onAction: _runAction,
       onOrganize: () async {
         if (!mounted) return;
-        await Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => QuickActionsEditor(onChanged: () {
+        await _openOverPlayer(QuickActionsEditor(onChanged: () {
             if (mounted) setState(() {});
-          })),
-        );
+          }));
       },
     );
     if (mounted) _applySystemUi();

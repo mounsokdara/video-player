@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/mini/mini_geom.dart';
 
 class MiniStickyArrow extends StatelessWidget {
@@ -223,7 +224,7 @@ class MiniClassicBar extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: title.isEmpty ? const LabelSkeleton(lines: 1) : Text(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -281,7 +282,7 @@ class MiniTitleBar extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Column(
+                    child: title.isEmpty ? const Center(child: LabelSkeleton()) : Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

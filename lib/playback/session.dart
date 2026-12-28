@@ -443,6 +443,17 @@ class PlaybackSession {
     }
   }
 
+  /// The file is there but no extractor can read it (AVI, FLV, ...): unsupported, not deleted.
+  static bool isUnsupportedFile(Object e, String path) {
+    if (!e.toString().toLowerCase().contains('failed to instantiate extractor')) return false;
+    if (path.startsWith('content:') || path.startsWith('android.resource:')) return false;
+    try {
+      return File(path).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
   static bool isMissingOpenError(Object e) {
     final s = e.toString().toLowerCase();
     return s.contains('failed to instantiate extractor') ||
@@ -629,7 +640,6 @@ class PlaybackSession {
 
   static Future<bool> swapTo(VideoItem next, {required List<VideoItem> list, required int at, bool forceSoftware = false}) async {
     if (_busy) return false;
-    final leaving = item?.path;
     if (isMissingSource(next.path) && next.path != item?.path) {
       markDeleted([next.path]);
       return false;
@@ -673,7 +683,9 @@ class PlaybackSession {
       await applyOutput(engine, next);
       return true;
     } catch (e, s) {
-      if (isMissingOpenError(e) || isMissingSource(next.path)) {
+      if (isUnsupportedFile(e, next.path)) {
+        await CrashLog.breadcrumb('Open skipped unsupported ${next.path}: $e');
+      } else if (isMissingOpenError(e) || isMissingSource(next.path)) {
         markDeleted([next.path]);
         await CrashLog.breadcrumb('Open skipped missing ${next.path}: $e');
       } else {

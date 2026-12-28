@@ -1,4 +1,5 @@
 import 'package:video_player_app/core/reorder.dart';
+import 'package:video_player_app/core/slide_snackbar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,6 @@ import 'package:video_player_app/player/hud.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/main.dart';
 import 'package:video_player_app/core/models.dart';
-import 'package:video_player_app/settings/settings.dart';
 import 'package:video_player_app/playback/session.dart';
 import 'package:video_player_app/core/material_you.dart';
 import 'package:video_player_app/core/widgets.dart';
@@ -420,7 +420,16 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           SwitchListTile(title: const Text('Remember playback progress'), value: s.rememberPlayback, onChanged: (v) => set(() => s.rememberPlayback = v)),
           ListTile(
             title: const Text('Clear resume history'),
-            onTap: () => set(() => s.resumeMap.clear()),
+            onTap: () {
+              final empty = s.resumeMap.isEmpty;
+              set(() => s.resumeMap.clear());
+              SlideSnackBar.show(
+                context,
+                message: empty ? 'Resume history is already empty' : 'Resume history cleared',
+                behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 2),
+              );
+            },
           ),
           ListTile(
             title: const Text('App permissions'),
@@ -621,6 +630,19 @@ class AccessSettings extends StatefulWidget {
 }
 
 class _AccessSettingsState extends State<AccessSettings> {
+  Future<void> _warnIfNoModel() async {
+    final status = await AndroidBridge.liveCaptionStatus();
+    if (!mounted || status['ready'] == true) return;
+    SlideSnackBar.show(
+      context,
+      message: 'Live Caption is on, but no AI model is downloaded yet',
+      behavior: SnackBarBehavior.floating,
+      actionLabel: 'Download',
+      onActionPressed: () => AndroidBridge.openRoute('/live-caption/ai-model/download'),
+      duration: const Duration(seconds: 6),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = appSettings;
@@ -637,18 +659,22 @@ class _AccessSettingsState extends State<AccessSettings> {
       body: ListView(
         padding: EdgeInsets.only(bottom: insets.bottom + pad.bottom + 24),
         children: [
-          ListTile(
-            leading: const Icon(Icons.closed_caption_outlined),
-            title: const Text('Live Caption'),
-            subtitle: Text(s.liveCaption ? 'On' : 'Off'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
+          SplitSwitchTile(
+            icon: Icons.closed_caption_outlined,
+            title: 'Live Caption',
+            description: AppSettings.liveCaptionDescription,
+            value: s.liveCaption,
+            onOpen: () async {
               final nav = Navigator.of(context);
               final opened = await AndroidBridge.openRoute('/live-caption');
               if (!opened) {
                 await nav.push(MaterialPageRoute<void>(builder: (_) => const LiveCaptionPage()));
               }
               if (mounted) setState(() {});
+            },
+            onChanged: (v) {
+              set(() => s.liveCaption = v);
+              if (v) unawaited(_warnIfNoModel());
             },
           ),
           const Divider(height: 1),
@@ -1045,7 +1071,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
     final s = appSettings;
     final pad = MediaQuery.viewPaddingOf(context);
     final bottom = pad.bottom + MediaQuery.viewInsetsOf(context).bottom;
-    return SystemBarSafeZone(child: Scaffold(
+    return ThemeStatusBarIcons(child: SystemBarSafeZone(child: Scaffold(
       appBar: AppBar(
         leading: standaloneBack(context),
         title: const Text('Equalizer'),
@@ -1133,7 +1159,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
           );
         },
       ),
-    ));
+    )));
   }
 }
 

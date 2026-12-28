@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:share_plus/share_plus.dart';
 
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/core/crash.dart';
@@ -18,7 +18,6 @@ import 'package:video_player_app/mini/mini_player.dart';
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/player/player_dock.dart';
 import 'package:video_player_app/playback/session.dart';
-import 'package:video_player_app/settings/settings.dart';
 import 'package:video_player_app/settings/settings_ui.dart';
 import 'package:video_player_app/core/widgets.dart';
 
@@ -473,7 +472,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           folders.isEmpty ? 'This cannot be undone.' : 'Folders are deleted with everything inside them. This cannot be undone.',
         );
     if (ok != true || !mounted) return;
-    final done = await deleteWithProgress(context, paths: [...folders, ...loose], videos: items);
+    final guard = await guardRootDelete(context, paths: [...folders, ...loose], videos: items);
+    if (guard == null || !mounted) return;
+    final done = await deleteWithProgress(context, paths: guard.paths, videos: guard.videos);
     if (!done && mounted) {
       showAllFilesFailed(context, 'Delete');
     } else if (mounted) {
@@ -590,6 +591,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     final res = await pasteWithProgress(context, dir);
+    library.clearClipboard();
     if (!mounted) return;
     setState(() {});
     if (res.cancelled) {
@@ -1175,11 +1177,23 @@ class VideosHub extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final pad = MediaQuery.viewPaddingOf(context);
     if (loading) {
-      return const [
-        SliverToBoxAdapter(
-          key: ValueKey('videos-loading'),
-          child: SizedBox(height: 220, child: Center(child: CircularProgressIndicator())),
-        ),
+      return [
+        if (layout == LayoutMode.list)
+          SliverList.builder(
+            key: const ValueKey('videos-loading'),
+            itemCount: 8,
+            itemBuilder: (_, _) => const VideoRowSkeleton(),
+          )
+        else
+          SliverPadding(
+            key: const ValueKey('videos-loading'),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+            sliver: SliverGrid.builder(
+              gridDelegate: _gridDelegate(width),
+              itemCount: 8,
+              itemBuilder: (_, _) => const VideoCardSkeleton(),
+            ),
+          ),
       ];
     }
     if (library.videos.isEmpty) {
@@ -1424,7 +1438,7 @@ class FoldersHub extends StatelessWidget {
             ],
           ),
           if (loading)
-            const SliverFillRemaining(child: Center(child: CircularProgressIndicator()))
+            SliverList.builder(itemCount: 8, itemBuilder: (_, _) => const FolderRowSkeleton())
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + pad.bottom + (library.hasClipboard ? 80 : 0)),
@@ -1458,6 +1472,7 @@ class FoldersHub extends StatelessWidget {
                   FutureBuilder<String?>(
                   future: appDataRoot,
                   builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) return const FolderRowSkeleton();
                     final root = snap.data;
                     if (root == null) return const SizedBox.shrink();
                     return Card(

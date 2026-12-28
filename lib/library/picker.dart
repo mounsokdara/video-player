@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/core/models.dart';
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/core/widgets.dart';
 import 'package:video_player_app/main.dart';
 import 'package:video_player_app/native/android_bridge.dart';
@@ -126,7 +127,7 @@ class _VideoPickerPageState extends State<VideoPickerPage> {
           ],
         ),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? ListView.builder(itemCount: 8, itemBuilder: (_, _) => const VideoRowSkeleton())
             : library.videos.isEmpty
                 ? Center(
                     child: Padding(

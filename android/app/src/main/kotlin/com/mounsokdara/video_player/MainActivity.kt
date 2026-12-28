@@ -1,13 +1,20 @@
 package com.mounsokdara.video_player
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.ClipData
+import android.content.BroadcastReceiver
 import android.content.ClipDescription
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -27,6 +34,7 @@ import android.util.Rational
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -46,6 +54,14 @@ open class MainActivity : FlutterActivity() {
     private var wantPip = false
     private var isPlaying = false
     private var keepScreenOn = false
+    // Unique per activity, so a second player window never receives these taps.
+    private val pipAction: String get() = "$packageName.PIP.${System.identityHashCode(this)}"
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val command = intent?.getStringExtra("command") ?: return
+            emit(mapOf("type" to "media", "action" to command))
+        }
+    }
     private var pendingOpen: String? = null
     private var pendingOpenName: String? = null
     private var eventSink: EventChannel.EventSink? = null
@@ -125,11 +141,16 @@ open class MainActivity : FlutterActivity() {
         systemBars.enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         systemBars.enableEdgeToEdge()
+        ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
         NativeCrashLog.installHook(this) { emit(it) }
         handleIncoming(intent)
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(pipReceiver)
+        } catch (_: Exception) {
+        }
         try {
             File(filesDir, NativeConstants.FILE_DIRTY).delete()
             File(filesDir, NativeConstants.FILE_ACTION).writeText("idle")
@@ -197,14 +218,12 @@ open class MainActivity : FlutterActivity() {
                 try {
                     if (appNative.handleLocal(call.method, call, result)) return@setMethodCallHandler
                     when (call.method) {
-                        "launchState" -> result.success(launchState())
                         "finishViewer" -> {
                             finishViewer()
                             result.success(true)
                         }
                         "sdkInt" -> result.success(Build.VERSION.SDK_INT)
                         "installApk" -> result.success(installApk(call.argument<String>("path")))
-                        "openWithOtherApp" -> result.success(openWithOtherApp(call.argument<String>("path")))
                         "sharePaths" -> {
                             @Suppress("UNCHECKED_CAST")
                             val paths = call.argument<List<String>>("paths") ?: emptyList()
@@ -319,6 +338,7 @@ open class MainActivity : FlutterActivity() {
                         "setPlaying" -> {
                             isPlaying = call.argument<Boolean>("on") ?: false
                             audioFocus.setPlaying(isPlaying)
+                            runOnUiThread { refreshPipActions() }
                             if (isPlaying) claimPlayback(eventSink)
                             result.success(true)
                         }
@@ -782,13 +802,11 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Launch state for Flutter: "launcher" (normal) or "external" (opened from another app). */
-    open fun launchState(): String = "launcher"
-
     /** Finish this activity when the external viewer is closed (returns to the other app). */
     fun finishViewer() {
         try {
-            finishAndRemoveTask()
+            // The viewer can share the library's task; removing that task would close the library too.
+            if (isTaskRoot) finishAndRemoveTask() else finish()
         } catch (_: Exception) {
             try {
                 finish()
@@ -1001,11 +1019,42 @@ open class MainActivity : FlutterActivity() {
     private fun enterPipNow() {
         if (!isPlaying) return
         if (Build.VERSION.SDK_INT >= 26 && !isInPictureInPictureMode) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+            enterPictureInPictureMode(pipParams())
         }
+    }
+
+    @androidx.annotation.RequiresApi(26)
+    private fun pipParams(): PictureInPictureParams =
+        PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(
+                listOf(
+                    pipButton(1, "prev", "Previous", android.R.drawable.ic_media_previous),
+                    if (isPlaying) pipButton(2, "pause", "Pause", android.R.drawable.ic_media_pause)
+                    else pipButton(3, "play", "Play", android.R.drawable.ic_media_play),
+                    pipButton(4, "next", "Next", android.R.drawable.ic_media_next)
+                )
+            )
+            .build()
+
+    @androidx.annotation.RequiresApi(26)
+    private fun pipButton(code: Int, command: String, label: String, icon: Int): RemoteAction {
+        val tap = PendingIntent.getBroadcast(
+            this,
+            code,
+            Intent(pipAction).setPackage(packageName).putExtra("command", command),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(Icon.createWithResource(this, icon), label, label, tap)
+    }
+
+    private fun refreshPipActions() {
+        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) setPictureInPictureParams(pipParams())
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        emit(mapOf("type" to "pip", "on" to isInPictureInPictureMode))
     }
 
     open override fun onUserLeaveHint() {
@@ -1420,23 +1469,6 @@ open class MainActivity : FlutterActivity() {
         }
         val m = Regex("^/storage/([^/]+)(?:/(.*))?$").find(path) ?: return null
         return m.groupValues[1] + ":" + m.groupValues[2]
-    }
-
-    private fun openWithOtherApp(path: String?): Boolean {
-        if (path == null) return false
-        return try {
-            val file = File(path)
-            if (!file.isFile) return false
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
-            val view = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, mime)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(view, file.name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            true
-        } catch (_: Throwable) {
-            false
-        }
     }
 
     private fun shareUri(file: File): Uri? {

@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:video_player_app/about/about_info.dart';
-import 'package:video_player_app/about/about_widgets.dart';
 import 'package:video_player_app/about/apk_installer.dart';
 import 'package:video_player_app/about/release_notes.dart';
+import 'package:video_player_app/core/links.dart';
+import 'package:video_player_app/core/markdown_view.dart';
 
 const bool kFDroidBuild = bool.fromEnvironment('FDROID');
 
@@ -81,7 +82,7 @@ Future<void> checkForUpdate(BuildContext context) async {
     return;
   }
 
-  final notes = plainNotes(latest.body).split('\n').where((l) => l.trim().isNotEmpty).take(10).join('\n');
+  final notes = latest.body.split('\n').where((l) => l.trim().isNotEmpty).take(10).join('\n');
   await showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -90,7 +91,7 @@ Future<void> checkForUpdate(BuildContext context) async {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text('v${latest.version}  (installed: v${AboutInfo.displayVersionWithCpu})',
               style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (notes.isNotEmpty) ...[const SizedBox(height: 12), Text(notes)],
+          if (notes.isNotEmpty) ...[const SizedBox(height: 12), MarkdownView(notes)],
         ]),
       ),
       actions: [

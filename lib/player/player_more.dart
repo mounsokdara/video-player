@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player_app/accessibility/live_caption/caption_files.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/core/models.dart';
+import 'package:video_player_app/core/widgets.dart';
 import 'package:video_player_app/about/about_info.dart';
 import 'package:video_player_app/settings/settings.dart';
 
@@ -51,7 +52,7 @@ String? playerActionSub(String id, {required double speed, required double zoomS
       'background' => appSettings.backgroundPlay ? 'On' : 'Off',
       'popup' => appSettings.autoMiniplayer ? 'On' : 'Off',
       'navbar' => appSettings.alwaysHideNavBar ? 'Always hidden' : 'Follows controls',
-      'caption' => appSettings.liveCaption ? 'On' : 'Off',
+      'caption' => AppSettings.liveCaptionDescription,
       'captionSettings' => 'AI model, language, caption style',
       _ => null,
     };
@@ -120,16 +121,16 @@ Future<void> showPlayerMoreSheet({
                   for (final id in section.value)
                     if (AppSettings.allQuickActions.containsKey(id) && seen.add(id))
                       id == 'caption'
-                          ? _SplitActionTile(
+                          ? SplitSwitchTile(
                               icon: playerActionIcon(id),
                               title: AppSettings.allQuickActions[id]!,
-                              subtitle: playerActionSub(id, speed: speed, zoomScale: zoomScale),
+                              description: AppSettings.liveCaptionDescription,
                               value: onFor(id),
                               onOpen: () async {
                                 Navigator.pop(ctx);
                                 await onAction('captionSettings');
                               },
-                              onToggle: () async {
+                              onChanged: (_) async {
                                 await onAction(id);
                                 ss(() {});
                               },
@@ -198,44 +199,4 @@ Future<void> showPlayerMoreSheet({
       },
     ),
   );
-}
-
-class _SplitActionTile extends StatelessWidget {
-  const _SplitActionTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onOpen,
-    required this.onToggle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String? subtitle;
-  final bool value;
-  final Future<void> Function() onOpen;
-  final Future<void> Function() onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Expanded(
-          child: ListTile(
-            leading: Icon(icon, color: scheme.onSurface),
-            title: Text(title, style: TextStyle(color: scheme.onSurface)),
-            subtitle: subtitle == null ? null : Text(subtitle!, style: TextStyle(color: scheme.onSurfaceVariant)),
-            onTap: onOpen,
-          ),
-        ),
-        SizedBox(height: 40, child: VerticalDivider(width: 1, thickness: 1, color: scheme.outlineVariant)),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Switch(value: value, onChanged: (_) => onToggle()),
-        ),
-      ],
-    );
-  }
 }

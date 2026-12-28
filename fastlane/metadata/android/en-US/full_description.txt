@@ -30,7 +30,7 @@ Local-only Material 3 Android video player with its own playback engine (MediaCo
 • Reduce motion, large controls, bold text
 
 <b>Network</b>
-The app has no connection on start. It only contacts api.github.com when you open About (developer profile), the changelog page, or tap Check for update. Nothing else is sent.
+The app has no connection on start. It contacts api.github.com and avatars.githubusercontent.com when you open About (developer profile), the changelog page, or tap Check for update. Live Caption downloads only after you tap Download under Manage AI model and confirm: the speech engine (native code) from github.com and release-assets.githubusercontent.com, and the Whisper models from huggingface.co and us.aws.cdn.hf.co. Nothing else is sent, and your videos never leave the device.
 
 <b>Permissions</b>
 Video access is asked on start. All files access is asked only when you delete, rename, copy or move files.

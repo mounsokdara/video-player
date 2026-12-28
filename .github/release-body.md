@@ -1,44 +1,49 @@
-## v1.0.6
+## v1.0.7
 
-## Added
-- Fullscreen playlist sheet for the YouTube player theme (drag handle, works while maximized)
-- Drag handle to reorder playlist items
-- Long-press a playlist row for the same bottom sheet menu as the library
-- Swipe left on a playlist row to remove it from the queue
-- Add to current playlist from Up next and the playlist sheet
+## New
+- Warning before deleting a whole storage. Continue unlocks 5 seconds after ticking "I know what im doing"; video files only is the default
+- "Skip mounted" leaves internal and mounted storage out, and deletes the other selected items
+- "File already exists" dialog: replace, skip or keep both, with apply to all conflicts
+- Confirmation before cancelling a copy or move
+- Licenses include the app and native libraries
+- Live Caption toggle in Accessibility, with a Download shortcut when no AI model is installed
 
-- Seven mini player styles in Theme: Classic card, Title card, Bottom dock, Pill dock, Tap overlay, Control card and Corner card, each with a live preview of the real controls
-- Force always play toggle; prevent auto pause 
-- Copy / move progress UI with file size, timer, speed, item count (1/9), cancel, keep screen on, and a Background button that hides the dialog without battery permission
-- Transfer progress bar (for delete or copy/cut files)
-- Bouncy effect
-- Import AI model (untested)
-- Shows exactly which build type you are using, for example GitHub or F-Droid
-- Delete message
+## AI models
+- Asks before downloading the speech engine or a model; the engine can be skipped with Later when picking a model
+- The speech engine is native code from github.com, not built or reviewed by F-Droid. Whisper models come from huggingface.co
+- Import a folder (up to 3 subfolders deep), replace or rename duplicates
+- Export, delete and rename imported models, or set one as default from the model list
+- Model list is kept in app data
+- "AI model needed" opens the Download screen
 
-## Improvement
-- Navigation bar slides down while the player opens and back up when it minimizes, with a new close and open animation
-- Player rewrite, the code is stacked in one group instead of duplicating the UI
-- Rewrote the hardcoded mini player safe zone and scale
-- Round mini player buttons shrink while pressed
-- Equalizer rewritten as one shared effect for the whole app, so it stays connected while paused and when you open or close the equalizer page
-- Use `content://{path}` instead of save to cache; in the older build— when you share/open from another app, the app store your file inside cache sitting there without auto cleanup
-- F-Droid build no longer asks for the app installer permission when you update, following their advice "MR"
-- APKs are named Video_Player_[Version]_[Architecture]_b-[Channel]
-- app no longer attempt to ask for `"MANAGE_EXTERNAL_STORAGE"` if you have android 10, mow it's instead check for android 11 or above. This permission only ask when you wanted to `write` your storage, like: rename, copy/cut, and delete
-- Auto unhide mini player when u open same video
-- Removed the built-in flutter leftover stackbar
-- Da stackbar no longer stay behind mini player
-- Notify you unsupprted format lol
-- Deleted video is still be able to open by clicking mini player instead of fail, in da playlist it will mark as deleted onces you switches, the video automaticly removed from da playlist
+## Improved
+- One window for videos from other apps
+- PiP has previous, play/pause and next
+- Floating mini player can be reversed mid-animation
+- Skeleton loading in the mini player and Changelog
+- Clickable links; Markdown in changelog and licenses
+- The clipboard is also cleared after a cancelled paste
+- Keep both names a duplicate with a number in brackets, like video (1).mp4
+- Copy and paste in the same folder names the copy like video_copy(1).mp4, it was video_copy.mp4
+- Snackbar when Caption preferences or folder access cannot be opened, and when resume history, the console log or the Caption cache is cleared
+- Captions match your Android Caption preferences more closely: size, font family and a background behind each line
+- File names limited to 255 bytes, with a counter in Rename
+- Network description lists every host
+- Version tag points at the released commit
+
+## Removed
+- list.json model import
+
 ## Fixed
-- When you rotate your phone to horizontal reverse, the navigation bar had too much empty space.
-- Sticky mini player safe zone including sticky arrow
-- The parked arrow tab stopped at the safe zone while you dragged it, it now follows your finger anywhere and only springs back inside when you let go
-- Mini player card was far bigger than YouTube's in landscape, it now has a maximum size based on the screen width and height
-- Equalizer disconnected when you paused and opened the equalizer page, until you turned it on again or resumed the video
-- Buttons on mini player cards maximized the player instead of doing their action
-- When opened from another app, the video player doesn't exit but goes to the home screen instead
-- Player crash when the playlist does not contain the opened video
-- App crashes when you resize to the smallest horizontal
-- Auto Resume in background bug: When you play a video then switch to another app after you paused a video from another app, this cause my app to play in the background even though you have background turn on
+- Crash when deleting a button mid-drag in the button editor
+- Player hiding controls and system bars while the equalizer is open
+- PiP showing the whole app screen
+- Video starting while the mini player is hidden
+- Imported default model shown as Whisper Base
+- Freeze when importing large files
+- AVI and FLV marked as deleted
+- Second video from another app not replacing the first
+- Unreadable status bar icons on About and Equalizer
+- Same screen opening twice
+- Tap effects replaying, or drawn over controls
+- .tar.gz copies were named like a.tar_copy.gz

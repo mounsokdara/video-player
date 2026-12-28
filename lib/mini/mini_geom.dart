@@ -58,9 +58,6 @@ class MiniGeom {
   static const pillSide = 16.0;
   static const pillGap = 10.0;
 
-  static const liftAmount = 0.05;
-  static const liftK = 520.0;
-  static const liftZ = 0.8;
   static const dropK = 260.0;
   static const dropZ = 0.4;
 

@@ -17,7 +17,7 @@ class DownloadActivity : ClassicActivity() {
     private val listener = Runnable { refresh() }
 
     override fun build() {
-        for (item in ModelStore.items()) {
+        for (item in ModelStore.items(this).filter { it.id == ModelStore.RUNTIME || it.files.isNotEmpty() }) {
             val icon = ImageView(this)
             val row = addRow(item.title, item.note, icon) { onTap(item) }
             val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -82,7 +82,53 @@ class DownloadActivity : ClassicActivity() {
                     .setPositiveButton("Delete") { _, _ -> ModelStore.delete(this, item.id) }
                     .setNegativeButton("Cancel", null)
                     .show()
-            else -> ModelStore.download(this, item.id)
+            else -> confirmDownload(item)
         }
+    }
+
+    private fun confirmDownload(item: ModelStore.Item) {
+        if (item.id == ModelStore.RUNTIME) {
+            askEngine(
+                "Download native code?",
+                "The app will download and run voice recognition code and a voice detection model from the sherpa-onnx project. Downloads are SHA-256 verified. Please note that I didn't build this native code. This file size is taking About ${item.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed"
+            ) { ModelStore.download(this, item.id) }
+        } else if (!ModelStore.isReady(this, ModelStore.RUNTIME) && !ModelStore.state(ModelStore.RUNTIME).downloading) {
+            val engine = ModelStore.item(this, ModelStore.RUNTIME)
+            askEngine(
+                "Speech engine required",
+                "Before you download this model, you need to install the speech engine. It runs voice recognition and voice detection on your device, using code from the sherpa-onnx project. Downloads are SHA-256 verified. Please note that I didn't build this native code.  This file size is taking About ${engine.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed",
+                later = { confirmModel(item) }
+            ) { ModelStore.download(this, engine.id) }
+        } else {
+            confirmModel(item)
+        }
+    }
+
+    private fun askEngine(title: String, message: String, later: (() -> Unit)? = null, onDownload: () -> Unit) {
+        // Theme.Black draws the positive button on the left, so "No" is the positive one.
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("No", null)
+            .setNegativeButton("Download") { _, _ -> onDownload() }
+            .apply { if (later != null) setNeutralButton("Later") { _, _ -> later() } }
+            .show()
+    }
+
+    private fun confirmModel(item: ModelStore.Item) {
+        askDownload(item) { ModelStore.download(this, item.id) }
+    }
+
+    private fun askDownload(item: ModelStore.Item, onDownload: () -> Unit) {
+        // Theme.Black draws the positive button on the left, so "No" is the positive one.
+        AlertDialog.Builder(this)
+            .setTitle("Download Ai Model")
+            .setMessage(
+                "Are you sure you sure you want to download ${item.title.removeSuffix(" (required)")} model?\n" +
+                    "This model is taking arround ${item.totalApprox / 1_000_000} MB and it may take few min to download, Depend on your internet speed."
+            )
+            .setPositiveButton("No", null)
+            .setNegativeButton("Download") { _, _ -> onDownload() }
+            .show()
     }
 }

@@ -49,29 +49,9 @@ object EngineBridge {
                     "setSpeed" -> { player().setSpeed(num(a, "value").toFloat()); result.success(null) }
                     "setPitch" -> { player().setPitch(num(a, "value").toFloat()); result.success(null) }
                     "setVolume" -> { player().setVolume(num(a, "value").toFloat()); result.success(null) }
-                    "setBalance" -> {
-                        player().setBalance(num(a, "left").toFloat(), num(a, "right").toFloat())
-                        result.success(null)
-                    }
                     "setTuning" -> {
                         player().setTuning(num(a, "peak").toInt(), num(a, "gamma").toInt())
                         result.success(null)
-                    }
-                    "audioSession" -> result.success(players[engine]?.audioSessionId() ?: 0)
-                    "diagnose" -> {
-                        val path = a["path"] as String
-                        val p = player()
-                        Thread {
-                            p.setDiagnosing(true)
-                            val report = try {
-                                Diagnostics.run(path)
-                            } catch (e: Exception) {
-                                "Diagnostics failed: " + e.javaClass.simpleName + ": " + e.message
-                            } finally {
-                                p.setDiagnosing(false)
-                            }
-                            android.os.Handler(android.os.Looper.getMainLooper()).post { result.success(report) }
-                        }.start()
                     }
                     else -> result.notImplemented()
                 }

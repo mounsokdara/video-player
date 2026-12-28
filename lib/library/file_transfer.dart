@@ -1,7 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+
+/// Android allows at most 255 bytes in a file name (UTF-8), so it must be lower than 256.
+const maxNameBytes = 255;
+const nameTooLongMessage = 'Your file name is too long. It must be lower than 256 bytes long.';
+
+int utf8Bytes(String text) => utf8.encode(text).length;
 
 class PasteProgress {
   const PasteProgress({
@@ -23,8 +31,17 @@ class PasteProgress {
   double get fraction => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
 }
 
+enum ConflictAction { replace, skip, keepBoth, cancel }
+
+class ConflictChoice {
+  const ConflictChoice(this.action, {this.applyToAll = false});
+  final ConflictAction action;
+  final bool applyToAll;
+}
+
 class PasteResult {
   int failed = 0;
+  int skipped = 0;
   String? failedPath;
   bool cancelled = false;
   final List<String> completedSources = [];
@@ -41,7 +58,19 @@ class PasteJob {
   final ValueNotifier<PasteProgress> progress = ValueNotifier(const PasteProgress());
   final ValueNotifier<bool> hidden = ValueNotifier(false);
   bool keepAwake = false;
+  /// Asks the user what to do when the destination already exists.
+  Future<ConflictChoice> Function(String srcPath, String dir, bool isDir)? onConflict;
+  /// Called when a file is skipped because its keep-both name would not fit in 255 bytes.
+  VoidCallback? onNameTooLong;
+  /// Choice the user made with "Apply to subsequent conflicts".
+  ConflictChoice? sticky;
   void cancel() => _cancelled = true;
+
+  Future<ConflictChoice> askConflict(String srcPath, String dir, bool isDir) async {
+    final ask = onConflict;
+    if (ask == null) return const ConflictChoice(ConflictAction.keepBoth);
+    return ask(srcPath, dir, isDir);
+  }
 }
 
 class _Cancel implements Exception {
@@ -67,17 +96,46 @@ Future<int> _sizeOf(String path) async {
   }
 }
 
-String _uniqueDest(String dir, String name, {required bool isDir}) {
+/// The name keep-both saves under, or null when it would be over the byte limit.
+String? keepBothName(String dir, String name, {required bool isDir}) {
+  final keepName = p.basename(uniqueDest(dir, name, isDir: isDir));
+  return utf8Bytes(keepName) <= maxNameBytes ? keepName : null;
+}
+
+const _doubleExtensions = ['.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst', '.tar.lz', '.tar.lzma', '.tar.z'];
+
+(String, String) _splitName(String name, {required bool isDir}) {
+  if (isDir) return (name, '');
+  final lower = name.toLowerCase();
+  for (final ext in _doubleExtensions) {
+    if (lower.endsWith(ext) && name.length > ext.length) {
+      return (name.substring(0, name.length - ext.length), name.substring(name.length - ext.length));
+    }
+  }
+  return (p.basenameWithoutExtension(name), p.extension(name));
+}
+
+String uniqueDest(String dir, String name, {required bool isDir}) {
   var dest = p.join(dir, name);
   if (!_exists(dest)) return dest;
-  final stem = isDir ? name : p.basenameWithoutExtension(name);
-  final ext = isDir ? '' : p.extension(name);
+  final (stem, ext) = _splitName(name, isDir: isDir);
   var n = 1;
   while (true) {
-    dest = p.join(dir, '${stem}_copy${n == 1 ? '' : n}$ext');
+    dest = p.join(dir, '$stem ($n)$ext');
     if (!_exists(dest)) return dest;
     n++;
   }
+}
+
+/// Name for a copy pasted into its own folder: clip_copy(1).mp4, or null when it would be over the byte limit.
+String? sameFolderCopyName(String dir, String name, {required bool isDir}) {
+  final (stem, ext) = _splitName(name, isDir: isDir);
+  var n = 1;
+  while (_exists(p.join(dir, '${stem}_copy($n)$ext'))) {
+    n++;
+  }
+  final copyName = '${stem}_copy($n)$ext';
+  return utf8Bytes(copyName) <= maxNameBytes ? copyName : null;
 }
 
 bool _exists(String path) => FileSystemEntity.typeSync(path, followLinks: false) != FileSystemEntityType.notFound;
@@ -127,6 +185,8 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
   Future<void> copyFile(File src, String dest, int item) async {
     Directory(p.dirname(dest)).createSync(recursive: true);
     final out = File(dest).openWrite();
+    // A failed open is reported through flush/close below; keep it from also escaping as an unhandled error.
+    unawaited(out.done.then<void>((_) {}, onError: (Object _) {}));
     var sinceFlush = 0;
     try {
       await for (final chunk in src.openRead()) {
@@ -190,7 +250,40 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       result.completedSources.add(src);
       continue;
     }
-    final dest = _uniqueDest(dir, p.basename(src), isDir: isDir);
+    var dest = p.join(dir, p.basename(src));
+    if (!job.cut && p.equals(p.dirname(src), dir)) {
+      // Pasting into the same folder never asks: replace would delete the source itself.
+      final copyName = sameFolderCopyName(dir, p.basename(src), isDir: isDir);
+      if (copyName == null) {
+        job.onNameTooLong?.call();
+        result.skipped++;
+        continue;
+      }
+      dest = p.join(dir, copyName);
+    } else if (_exists(dest)) {
+      final choice = job.sticky ?? await job.askConflict(src, dir, isDir);
+      if (choice.action == ConflictAction.cancel || job.cancelled) {
+        job.cancel();
+        break;
+      }
+      if (choice.applyToAll) job.sticky = ConflictChoice(choice.action, applyToAll: true);
+      if (choice.action == ConflictAction.skip) {
+        result.skipped++;
+        continue;
+      }
+      if (choice.action == ConflictAction.replace) {
+        removePartial(dest);
+      } else {
+        // Keep both: save under a free name. A name over the byte limit is skipped.
+        final keepName = keepBothName(dir, p.basename(src), isDir: isDir);
+        if (keepName == null) {
+          job.onNameTooLong?.call();
+          result.skipped++;
+          continue;
+        }
+        dest = p.join(dir, keepName);
+      }
+    }
     tick(p.basename(src), i + 1, force: true);
 
     if (job.cut) {

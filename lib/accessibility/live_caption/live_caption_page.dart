@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:video_player_app/core/insets.dart';
+import 'package:video_player_app/core/slide_snackbar.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/settings/settings.dart';
 import 'package:video_player_app/settings/settings_ui.dart' show settingsBackLeading;
@@ -75,13 +76,20 @@ class _LiveCaptionPageState extends State<LiveCaptionPage> with WidgetsBindingOb
                 leading: Icon(Icons.info_outline, color: scheme.primary),
                 title: const Text('AI model needed'),
                 subtitle: const Text('Download the speech engine and an AI model under Manage AI model.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => AndroidBridge.openRoute('/live-caption/ai-model/download'),
               ),
             const Divider(height: 1),
             ListTile(
               title: const Text('Caption preferences'),
               subtitle: const Text('Caption text size, color and style follow the system settings'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: AndroidBridge.openCaptionSettings,
+              onTap: () async {
+                final opened = await AndroidBridge.openCaptionSettings();
+                if (!opened && context.mounted) {
+                  SlideSnackBar.show(context, message: 'Could not open the system caption settings', behavior: SnackBarBehavior.floating);
+                }
+              },
             ),
             ListTile(
               title: const Text('Manage AI model'),

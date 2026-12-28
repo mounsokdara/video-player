@@ -13,6 +13,7 @@ class SystemCaptionStyle {
     this.edgeColor,
     this.bold = false,
     this.italic = false,
+    this.family,
   });
 
   static const edgeNone = 0;
@@ -29,12 +30,19 @@ class SystemCaptionStyle {
   final Color? edgeColor;
   final bool bold;
   final bool italic;
+  final String? family;
 
   static Color? _color(Object? v) {
     if (v is! int) return null;
     final c = v & 0xFFFFFFFF;
     if (c == 0x00FFFFFE) return null;
     return Color(c);
+  }
+
+  static String? _family(Object? v) {
+    if (v is! String) return null;
+    final name = v.trim();
+    return name.isEmpty ? null : name;
   }
 
   factory SystemCaptionStyle.fromMap(Map<String, dynamic> m) {
@@ -48,6 +56,7 @@ class SystemCaptionStyle {
       edgeColor: _color(m['edgeColor']),
       bold: m['bold'] == true,
       italic: m['italic'] == true,
+      family: _family(m['family']),
     );
   }
 

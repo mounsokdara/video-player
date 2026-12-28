@@ -176,10 +176,3 @@ class ReleaseNotes {
     }
   }
 }
-
-String plainNotes(String md) {
-  var s = md;
-  s = s.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m.group(1)!);
-  s = s.replaceAll(RegExp(r'(\*\*|__|`)'), '');
-  return s;
-}

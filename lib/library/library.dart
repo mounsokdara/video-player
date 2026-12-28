@@ -40,10 +40,6 @@ class LibraryService {
     clipPaths = [];
   }
 
-  void copyEntry(String path) => copyEntries([path]);
-
-  void cutEntry(String path) => cutEntries([path]);
-
   void copyEntries(Iterable<String> paths) {
     clipPaths = paths.where((e) => e.isNotEmpty).toSet().toList();
     clipPath = clipPaths.isEmpty ? null : clipPaths.first;
@@ -625,6 +621,7 @@ const invalidNameMessage = 'Invalid file formatting, double check your file name
 
 String? renameError(String name, String original, {bool isDir = false}) {
   if (name.isEmpty || name == '.' || name == '..') return invalidNameMessage;
+  if (utf8Bytes(name) > maxNameBytes) return nameTooLongMessage;
   if (name.contains('/') || name.contains(r'\') || name.contains('\u0000')) return invalidNameMessage;
   if (isDir) return null;
   final own = p.extension(original).toLowerCase();

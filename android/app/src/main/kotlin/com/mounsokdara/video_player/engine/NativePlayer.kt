@@ -219,26 +219,6 @@ class NativePlayer(
         }
     }
 
-    fun setDiagnosing(on: Boolean) {
-        val latch = CountDownLatch(1)
-        h.post {
-            try {
-                diagnosing = on
-                if (on) {
-                    val at = if (playing) clockUs() else pausedUs
-                    if (playing) doPause()
-                    pausedUs = at
-                    dropVideoCodec()
-                } else {
-                    needFirstFrame = vFormat != null
-                }
-            } finally {
-                latch.countDown()
-            }
-        }
-        latch.await(1500, TimeUnit.MILLISECONDS)
-    }
-
     fun release() {
         h.post {
             released = true
@@ -531,7 +511,6 @@ class NativePlayer(
 
     private var decoderKey = ""
     @Volatile private var stage = ""
-    @Volatile private var diagnosing = false
     private var decoderNote = ""
 
     private fun createDecoder(f: MediaFormat, s: Surface?): MediaCodec {
@@ -600,7 +579,7 @@ class NativePlayer(
     }
 
     private fun ensureVideoCodec() {
-        if (videoDisabled || diagnosing) return
+        if (videoDisabled) return
         if (softwareMode) {
             ensureSoftware()
             return

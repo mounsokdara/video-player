@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:video_player_app/accessibility/live_caption/live_caption_overlay.dart';
 import 'package:video_player_app/core/developer_log.dart';
 import 'package:video_player_app/core/models.dart';
+import 'package:video_player_app/core/skeleton.dart';
 import 'package:video_player_app/playback/engine.dart';
 
 import 'package:video_player_app/native/android_bridge.dart';
@@ -95,7 +96,9 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
 
   double _w = MiniGeom.defW;
   Offset? _pos;
-  var _parked = false;
+  // Shared with the engine, which skips play while the card is hidden on the side.
+  bool get _parked => MiniMemory.parked;
+  set _parked(bool v) => MiniMemory.parked = v;
   DateTime _arrowLastMove = DateTime.now();
   int _parkSide = 0;
   bool _dismissed = false;
@@ -107,6 +110,11 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
   final Map<int, Offset> _fingers = <int, Offset>{};
   final ValueNotifier<bool> _capture = ValueNotifier<bool>(false);
   bool _controlTouched = false;
+
+  // The finger landed while the card was opening or closing.
+  bool _midGrab = false;
+  Rect _lastRect = Rect.zero;
+
   bool _overlayOn = false;
   Timer? _overlayTimer;
   bool _downOnControl = false;
@@ -143,6 +151,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
   @override
   void initState() {
     super.initState();
+    _parked = false;
     _ticker = createTicker(_onFrame);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onGlobalPointer);
     _bind();
@@ -205,6 +214,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
 
   @override
   void dispose() {
+    _parked = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PlaybackSession.dockProgress.value = 0;
     });
@@ -357,7 +367,8 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
     final c = PlaybackSession.controller;
     if (c == null) return;
     try {
-      if (c.value.isPlaying) {
+      // wantPlay also covers a video that is still loading.
+      if (c.value.isPlaying || c.wantPlay) {
         _wasPlayingBeforePark = true;
         unawaited(c.pause());
       }
@@ -469,7 +480,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
     final control = _controlTouched;
     _controlTouched = false;
     if (_dismissed) return;
-    if (_isPill && _fingers.isEmpty && (_closingOut || _ticker.isActive)) return;
+    if (_isPill && _fingers.isEmpty && _closingOut) return;
     _fingers[e.pointer] = e.position;
     if (_fingers.length == 1) {
       _cancelFlight();
@@ -487,6 +498,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
       if (_isDocked) _se.snap(_se.value);
       _sd.snap(_sd.value);
       _multi = false;
+      _midGrab = !_isDocked && (_wantFull || _se.value > 0.01);
       _downOnControl = onCard && control;
       _dragArmed = !_downOnControl;
       _capture.value = true;
@@ -547,6 +559,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
     if ((focal - _gStartFocal).distance > _slop) {
       _moved = true;
     }
+    if (_midGrab) {
+      if (!_moved) return;
+      _grabMidTransition(focal);
+    }
 
     var targetW = _startW;
     if (_fingers.length >= 2) {
@@ -560,6 +576,20 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
       _w = targetW;
       _pos = newPos;
     });
+  }
+
+  // Turns a card caught mid-animation into the mini card, held at the same spot of it.
+  void _grabMidTransition(Offset focal) {
+    _midGrab = false;
+    final box = _cardKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || _lastRect.isEmpty || !appSettings.inAppMiniplayer) return;
+    final cardGlobal = box.localToGlobal(Offset.zero);
+    final fx = ((focal.dx - cardGlobal.dx) / _lastRect.width).clamp(0.0, 1.0);
+    final fy = ((focal.dy - cardGlobal.dy) / _lastRect.height).clamp(0.0, 1.0);
+    _parentOrigin = cardGlobal - _lastRect.topLeft;
+    _minimize();
+    _startW = _w;
+    _anchorInWidget = Offset(fx * _w, fy * MiniPhysics.boxFor(_w, footer: _footerRest).height);
   }
 
   void _onFingerUp(PointerEvent e) {
@@ -608,7 +638,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
         _dockSettle(true);
         return;
       }
-      if (_style == MiniPlayerStyle.tapOverlay && !_parked) {
+      if (_style == MiniPlayerStyle.tapOverlay && !_parked && !_wantFull && _se.value <= 0.01) {
         _toggleOverlay();
         return;
       }
@@ -1249,7 +1279,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
                         height: pageH,
                         child: MediaQuery(
                           data: pageMq,
-                          child: ColoredBox(color: _isPill ? Color.fromRGBO(5, 6, 10, 0.7 + 0.3 * yT) : const Color(0xFF05060A), child: RepaintBoundary(child: _page)),
+                          child: ColoredBox(color: _isPill ? Color.fromRGBO(5, 6, 10, 0.7 + 0.3 * yT) : const Color(0xFF05060A), child: IgnorePointer(ignoring: e > 0.01 && e < 0.999, child: RepaintBoundary(child: _page))),
                         ),
                       ),
                       if (rowFade > 0.001 && _isPill) ...[
@@ -1279,9 +1309,13 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(item?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white, decoration: TextDecoration.none)),
-                                  const SizedBox(height: 2),
-                                  Text(item?.folderName ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xB3FFFFFF), decoration: TextDecoration.none)),
+                                  if (item == null)
+                                    const LabelSkeleton(color: Color(0x40FFFFFF))
+                                  else ...[
+                                    Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white, decoration: TextDecoration.none)),
+                                    const SizedBox(height: 2),
+                                    Text(item.folderName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xB3FFFFFF), decoration: TextDecoration.none)),
+                                  ],
                                 ],
                               ),
                             ),
@@ -1326,9 +1360,13 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(item?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurface, decoration: TextDecoration.none)),
-                                      const SizedBox(height: 2),
-                                      Text(item?.folderName ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: scheme.onSurface.withValues(alpha: 0.7), decoration: TextDecoration.none)),
+                                      if (item == null)
+                                        const LabelSkeleton()
+                                      else ...[
+                                        Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurface, decoration: TextDecoration.none)),
+                                        const SizedBox(height: 2),
+                                        Text(item.folderName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: scheme.onSurface.withValues(alpha: 0.7), decoration: TextDecoration.none)),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -1460,6 +1498,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
     final miniRect = Rect.fromLTWH(pos.dx, pos.dy, _w, h);
     final fullRect = Offset.zero & _screen;
     final rect = Rect.lerp(miniRect, fullRect, t)!;
+    _lastRect = rect;
     final barH = MiniGeom.footerFor(_style, t);
     final radius = ui.lerpDouble(MiniGeom.cardRadius, 0, t)!;
     final pageW = rect.width;
@@ -1517,8 +1556,10 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
                 ignoring: _dismissed || cardOpacity < 0.1,
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
-                  onPointerDown:
-                      interactive ? (e) => _onFingerDown(e, onCard: true) : null,
+                  // Draggable until it rests full screen, also while it is still moving.
+                  onPointerDown: interactive || (!_closingOut && !_dismissed && appSettings.inAppMiniplayer && t < 0.999)
+                      ? (e) => _onFingerDown(e, onCard: true)
+                      : null,
                   child: KeyedSubtree(
                     key: const ValueKey('mini-card-body'),
                     child: Stack(
@@ -1544,7 +1585,7 @@ class _MiniPlayerOverlayState extends State<MiniPlayerOverlay>
                                   data: pageMq,
                                   child: ColoredBox(
                                     color: const Color(0xFF05060A),
-                                    child: RepaintBoundary(child: _page),
+                                    child: IgnorePointer(ignoring: t > 0.01 && t < 0.999, child: RepaintBoundary(child: _page)),
                                   ),
                                 ),
                               ),

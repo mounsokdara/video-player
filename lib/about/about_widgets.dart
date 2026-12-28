@@ -1,12 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
-
-Future<void> openExternal(String url) async {
-  try {
-    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-  } catch (_) {}
-}
 
 class AboutSection extends StatelessWidget {
   const AboutSection({super.key, required this.icon, required this.title, this.subtitle, required this.child});

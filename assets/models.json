@@ -1,0 +1,51 @@
+{
+  "revision": 1,
+  "models": [
+    {
+      "id": "base",
+      "name": "Whisper Base",
+      "description": "Faster, good accuracy",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/",
+      "files": [
+        {
+          "name": "encoder.int8.onnx",
+          "remote": "base-encoder.int8.onnx",
+          "size": 29100000
+        },
+        {
+          "name": "decoder.int8.onnx",
+          "remote": "base-decoder.int8.onnx",
+          "size": 130700000
+        },
+        {
+          "name": "tokens.txt",
+          "remote": "base-tokens.txt",
+          "size": 800000
+        }
+      ]
+    },
+    {
+      "id": "small",
+      "name": "Whisper Small",
+      "description": "Slower, most accurate",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/",
+      "files": [
+        {
+          "name": "encoder.int8.onnx",
+          "remote": "small-encoder.int8.onnx",
+          "size": 112400000
+        },
+        {
+          "name": "decoder.int8.onnx",
+          "remote": "small-decoder.int8.onnx",
+          "size": 262200000
+        },
+        {
+          "name": "tokens.txt",
+          "remote": "small-tokens.txt",
+          "size": 800000
+        }
+      ]
+    }
+  ]
+}
