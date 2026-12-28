@@ -596,6 +596,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     setState(() {});
     if (res.cancelled) {
       SlideSnackBar.show(context, message: 'Cancelled. Partly copied files were removed.', behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 3));
+    } else if (res.blocked > 0) {
+      SlideSnackBar.show(
+        context,
+        message: 'Not pasted: a folder cannot go into itself or replace the folder that holds it',
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      );
     } else if (res.failed > 0) {
       await showAccessFailed(context, 'Paste', res.failedPath ?? dir);
     }

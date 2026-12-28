@@ -10,7 +10,7 @@
 
 ## AI models
 - Asks before downloading the speech engine or a model; the engine can be skipped with Later when picking a model
-- The speech engine is native code from github.com, not built or reviewed by F-Droid. Whisper models come from huggingface.co
+- The speech engine is native code from github.com, not built or reviewed by F-Droid, so it bypasses F-Droid's checks. Both speech engine dialogs say so. Only the engine file is verified with SHA-256, the voice detection model and Whisper models are not
 - Import a folder (up to 3 subfolders deep), replace or rename duplicates
 - Export, delete and rename imported models, or set one as default from the model list
 - Model list is kept in app data
@@ -41,7 +41,8 @@
 - Video starting while the mini player is hidden
 - Imported default model shown as Whisper Base
 - Freeze when importing large files
-- AVI and FLV marked as deleted
+- Copy and replace could delete files. Folders are merged instead of deleted, a replaced file stays until the new copy is complete, and a folder can no longer replace the folder that holds it
+- AVI and FLV marked as deleted, and a crash report window opening over the unsupported format message
 - Second video from another app not replacing the first
 - Unreadable status bar icons on About and Equalizer
 - Same screen opening twice

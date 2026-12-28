@@ -42,6 +42,9 @@ class ConflictChoice {
 class PasteResult {
   int failed = 0;
   int skipped = 0;
+  /// Items refused because they would delete or contain themselves (a folder into itself, or replacing the folder that holds the source).
+  int blocked = 0;
+  String? blockedPath;
   String? failedPath;
   bool cancelled = false;
   final List<String> completedSources = [];
@@ -182,12 +185,52 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
     );
   }
 
+  // Entries (files and folders) this item created, removed again when it is cancelled or fails.
+  // Anything that was already there is never in this list, so it is never deleted by a failed paste.
+  var made = <String>[];
+  // Entries left alone because a file and a folder share a name.
+  var mergeSkipped = 0;
+
+  String tmpName(String dest) =>
+      p.join(p.dirname(dest), '.${p.basename(dest)}.${DateTime.now().microsecondsSinceEpoch}.vp_tmp');
+
+  /// Puts a finished copy in place. A file replaces a file in one rename. Anything else is removed only now,
+  /// after the copy is complete.
+  void swapIn(String tmp, String dest) {
+    final old = FileSystemEntity.typeSync(dest, followLinks: false);
+    final fresh = FileSystemEntity.typeSync(tmp, followLinks: false);
+    if (old == FileSystemEntityType.file && fresh == FileSystemEntityType.file) {
+      File(tmp).renameSync(dest);
+      return;
+    }
+    if (old == FileSystemEntityType.directory) {
+      Directory(dest).deleteSync(recursive: true);
+    } else if (old != FileSystemEntityType.notFound) {
+      File(dest).deleteSync();
+    }
+    if (fresh == FileSystemEntityType.directory) {
+      Directory(tmp).renameSync(dest);
+    } else {
+      File(tmp).renameSync(dest);
+    }
+  }
+
   Future<void> copyFile(File src, String dest, int item) async {
     Directory(p.dirname(dest)).createSync(recursive: true);
-    final out = File(dest).openWrite();
+    final existing = FileSystemEntity.typeSync(dest, followLinks: false);
+    if (existing == FileSystemEntityType.directory) {
+      mergeSkipped++;
+      return;
+    }
+    // A file that is already there stays untouched until the new copy is complete.
+    final replacing = existing != FileSystemEntityType.notFound;
+    final target = replacing ? tmpName(dest) : dest;
+    if (!replacing) made.add(dest);
+    final out = File(target).openWrite();
     // A failed open is reported through flush/close below; keep it from also escaping as an unhandled error.
     unawaited(out.done.then<void>((_) {}, onError: (Object _) {}));
     var sinceFlush = 0;
+    var finished = false;
     try {
       await for (final chunk in src.openRead()) {
         if (job.cancelled) throw const _Cancel();
@@ -201,17 +244,31 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
         tick(p.basename(src.path), item);
       }
       await out.flush();
+      finished = true;
     } finally {
       await out.close();
+      if (!finished && replacing) {
+        try {
+          File(target).deleteSync();
+        } catch (_) {}
+      }
     }
     try {
-      File(dest).setLastModifiedSync(src.lastModifiedSync());
+      File(target).setLastModifiedSync(src.lastModifiedSync());
     } catch (_) {}
+    if (replacing) swapIn(target, dest);
     result.copiedFiles.add((src.path, dest));
   }
 
   Future<void> copyDir(Directory src, String dest, int item) async {
-    Directory(dest).createSync(recursive: true);
+    final existing = FileSystemEntity.typeSync(dest, followLinks: false);
+    if (existing == FileSystemEntityType.notFound) {
+      Directory(dest).createSync(recursive: true);
+      made.add(dest);
+    } else if (existing != FileSystemEntityType.directory) {
+      mergeSkipped++;
+      return;
+    }
     await for (final e in src.list(followLinks: false)) {
       if (job.cancelled) throw const _Cancel();
       final target = p.join(dest, p.basename(e.path));
@@ -233,6 +290,13 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
     } catch (_) {}
   }
 
+  void undoCreated() {
+    for (final path in made.reversed) {
+      removePartial(path);
+    }
+    result.copiedFiles.removeWhere((c) => made.any((m) => c.$2 == m || p.isWithin(m, c.$2)));
+  }
+
   for (var i = 0; i < sources.length; i++) {
     if (job.cancelled) break;
     final src = sources[i];
@@ -243,7 +307,8 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       continue;
     }
     if (isDir && (p.equals(src, dir) || p.isWithin(src, dir))) {
-      result.failed++;
+      result.blocked++;
+      result.blockedPath ??= src;
       continue;
     }
     if (job.cut && p.equals(p.dirname(src), dir)) {
@@ -251,6 +316,7 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       continue;
     }
     var dest = p.join(dir, p.basename(src));
+    var replacing = false;
     if (!job.cut && p.equals(p.dirname(src), dir)) {
       // Pasting into the same folder never asks: replace would delete the source itself.
       final copyName = sameFolderCopyName(dir, p.basename(src), isDir: isDir);
@@ -272,7 +338,13 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
         continue;
       }
       if (choice.action == ConflictAction.replace) {
-        removePartial(dest);
+        if (p.equals(dest, src) || p.isWithin(dest, src)) {
+          // The folder to replace holds the source: replacing it would delete the source too.
+          result.blocked++;
+          result.blockedPath ??= dest;
+          continue;
+        }
+        replacing = true;
       } else {
         // Keep both: save under a free name. A name over the byte limit is skipped.
         final keepName = keepBothName(dir, p.basename(src), isDir: isDir);
@@ -286,8 +358,12 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
     }
     tick(p.basename(src), i + 1, force: true);
 
-    if (job.cut) {
+    // Folder onto folder: the two are merged, nothing in the destination is deleted.
+    final merge = replacing && isDir && FileSystemEntity.isDirectorySync(dest);
+
+    if (job.cut && !merge) {
       try {
+        // Renaming a file over a file replaces it in one step, so the old file is never missing.
         if (isDir) {
           await Directory(src).rename(dest);
         } else {
@@ -302,30 +378,45 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       }
     }
 
+    made = <String>[];
+    mergeSkipped = 0;
+    // Replacing copies to a temporary name first and swaps it in only after the copy is complete.
+    final target = (replacing && !merge) ? tmpName(dest) : dest;
     try {
       if (isDir) {
-        await copyDir(Directory(src), dest, i + 1);
+        await copyDir(Directory(src), target, i + 1);
       } else {
-        await copyFile(File(src), dest, i + 1);
+        await copyFile(File(src), target, i + 1);
       }
-      if (job.cut) {
-        try {
-          if (isDir) {
-            Directory(src).deleteSync(recursive: true);
-          } else {
-            File(src).deleteSync();
+      if (target != dest) {
+        swapIn(target, dest);
+        for (var k = 0; k < result.copiedFiles.length; k++) {
+          final c = result.copiedFiles[k];
+          if (c.$2 == target || p.isWithin(target, c.$2)) {
+            result.copiedFiles[k] = (c.$1, dest + c.$2.substring(target.length));
           }
-        } catch (_) {}
-        result.moved.add((src, dest));
+        }
+      }
+      if (mergeSkipped > 0) result.skipped++;
+      if (job.cut) {
+        // Entries that could not be merged stay in the source, so it is kept.
+        if (mergeSkipped == 0) {
+          try {
+            if (isDir) {
+              Directory(src).deleteSync(recursive: true);
+            } else {
+              File(src).deleteSync();
+            }
+          } catch (_) {}
+          result.moved.add((src, dest));
+        }
       }
       result.completedSources.add(src);
     } on _Cancel {
-      removePartial(dest);
-      result.copiedFiles.removeWhere((c) => c.$2 == dest || p.isWithin(dest, c.$2));
+      undoCreated();
       break;
     } catch (_) {
-      removePartial(dest);
-      result.copiedFiles.removeWhere((c) => c.$2 == dest || p.isWithin(dest, c.$2));
+      undoCreated();
       result.failed++;
       result.failedPath ??= dir;
     }

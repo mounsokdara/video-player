@@ -65,6 +65,9 @@ class LibraryService {
     for (final (from, to) in res.moved) {
       _movePrefix(from, to);
     }
+    // A replaced or merged destination can leave two entries for one path.
+    final seenPaths = <String>{};
+    videos.removeWhere((v) => !seenPaths.add(v.path));
     for (final (src, dest) in res.copiedFiles) {
       if (!looksLikeVideo(dest)) continue;
       VideoItem? srcItem;

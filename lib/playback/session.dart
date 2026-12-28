@@ -76,6 +76,8 @@ class PlaybackSession {
     try {
       return await _openOnce(next.path, hwdec: _hwdec(forceSoftware: forceSoftware));
     } catch (e, s) {
+      // A file no extractor can read (AVI, FLV, ...) is unsupported, not a crash: no retry, no report.
+      if (isUnsupportedFile(e, next.path)) rethrow;
       if (forceSoftware || _hwdec(forceSoftware: forceSoftware) == 'no') {
         CrashLog.record('PLAY', '$e', s);
         rethrow;
@@ -83,7 +85,7 @@ class PlaybackSession {
       try {
         return await _openOnce(next.path, hwdec: 'no');
       } catch (e2, s2) {
-        CrashLog.record('PLAY', '$e2', s2);
+        if (!isUnsupportedFile(e2, next.path)) CrashLog.record('PLAY', '$e2', s2);
         rethrow;
       }
     }

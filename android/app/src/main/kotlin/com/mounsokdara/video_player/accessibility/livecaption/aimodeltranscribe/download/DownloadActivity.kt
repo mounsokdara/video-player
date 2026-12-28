@@ -90,13 +90,13 @@ class DownloadActivity : ClassicActivity() {
         if (item.id == ModelStore.RUNTIME) {
             askEngine(
                 "Download native code?",
-                "The app will download and run voice recognition code and a voice detection model from the sherpa-onnx project. Downloads are SHA-256 verified. Please note that I didn't build this native code. This file size is taking About ${item.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed"
+                "The app will download and run voice recognition code and a voice detection model from the sherpa-onnx project on GitHub. This code is not built or reviewed by F-Droid, so it bypasses F-Droid's checks. Only the engine file is checked with a SHA-256 checksum, the voice detection model is not. Please note that I didn't build this native code. This file size is taking About ${item.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed"
             ) { ModelStore.download(this, item.id) }
         } else if (!ModelStore.isReady(this, ModelStore.RUNTIME) && !ModelStore.state(ModelStore.RUNTIME).downloading) {
             val engine = ModelStore.item(this, ModelStore.RUNTIME)
             askEngine(
                 "Speech engine required",
-                "Before you download this model, you need to install the speech engine. It runs voice recognition and voice detection on your device, using code from the sherpa-onnx project. Downloads are SHA-256 verified. Please note that I didn't build this native code.  This file size is taking About ${engine.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed",
+                "Before you download this model, you need to install the speech engine. It runs voice recognition and voice detection on your device, using code from the sherpa-onnx project on GitHub. This code is not built or reviewed by F-Droid, so it bypasses F-Droid's checks. Only the engine file is checked with a SHA-256 checksum, the voice detection model is not. Please note that I didn't build this native code.  This file size is taking About ${engine.totalApprox / 1_000_000} MB, This can take few min to download and it's depend on your network speed",
                 later = { confirmModel(item) }
             ) { ModelStore.download(this, engine.id) }
         } else {
