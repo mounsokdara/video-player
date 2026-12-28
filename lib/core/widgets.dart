@@ -865,22 +865,22 @@ Future<String?> promptRename(BuildContext context, String path, {bool isDir = fa
       final target = pth.join(dir, name);
       if (File(target).existsSync() || Directory(target).existsSync()) {
         final keepName = keepBothName(dir, name, isDir: isDir);
-        final choice = await askConflictDialog(context, name, canKeepBoth: keepName != null);
+        final choice = await askConflictDialog(
+          context,
+          name,
+          rename: true,
+          cut: false,
+          isDir: isDir,
+          destIsDir: FileSystemEntity.isDirectorySync(target),
+          canKeepBoth: keepName != null,
+        );
         if (!context.mounted) return null;
         switch (choice.action) {
           case ConflictAction.cancel:
           case ConflictAction.skip:
             return null;
           case ConflictAction.replace:
-            try {
-              if (FileSystemEntity.isDirectorySync(target)) {
-                Directory(target).deleteSync(recursive: true);
-              } else {
-                File(target).deleteSync();
-              }
-            } catch (_) {
-              return null;
-            }
+            // Offered for a file over a file only. The rename itself replaces it, so nothing is deleted here.
             return name;
           case ConflictAction.keepBoth:
             return keepName;

@@ -309,7 +309,8 @@ open class MainActivity : FlutterActivity() {
                                 ?: return@setMethodCallHandler result.error("ARG", "name", null)
                             val src = File(path)
                             val dest = File(src.parentFile, name)
-                            if (dest.exists() || !src.renameTo(dest)) {
+                            // A file may replace a file (confirmed in the Rename flow). A folder is never replaced.
+                            if ((dest.exists() && !(src.isFile && dest.isFile)) || !src.renameTo(dest)) {
                                 result.success(null)
                             } else {
                                 try {

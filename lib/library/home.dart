@@ -599,7 +599,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     } else if (res.blocked > 0) {
       SlideSnackBar.show(
         context,
-        message: 'Not pasted: a folder cannot go into itself or replace the folder that holds it',
+        message: 'Not pasted: a folder cannot go into itself',
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      );
+    } else if (res.clashed > 0) {
+      SlideSnackBar.show(
+        context,
+        message: 'Some items were not pasted: a file and a folder have the same name',
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 4),
       );

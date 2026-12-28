@@ -3,7 +3,8 @@
 ## New
 - Warning before deleting a whole storage. Continue unlocks 5 seconds after ticking "I know what im doing"; video files only is the default
 - "Skip mounted" leaves internal and mounted storage out, and deletes the other selected items
-- "File already exists" dialog: replace, skip or keep both, with apply to all conflicts
+- "File already exists" dialog: replace, skip or keep both (like video (1).mp4), with apply to all conflicts
+- Copy and cut reworked. Before, pasting onto an existing name always made a "_copy" duplicate, folders included, with no choice. Now same-name folders merge and each clashing file is handled right after you answer
 - Confirmation before cancelling a copy or move
 - Licenses include the app and native libraries
 - Live Caption toggle in Accessibility, with a Download shortcut when no AI model is installed
@@ -23,7 +24,6 @@
 - Skeleton loading in the mini player and Changelog
 - Clickable links; Markdown in changelog and licenses
 - The clipboard is also cleared after a cancelled paste
-- Keep both names a duplicate with a number in brackets, like video (1).mp4
 - Copy and paste in the same folder names the copy like video_copy(1).mp4, it was video_copy.mp4
 - Snackbar when Caption preferences or folder access cannot be opened, and when resume history, the console log or the Caption cache is cleared
 - Captions match your Android Caption preferences more closely: size, font family and a background behind each line
@@ -41,7 +41,6 @@
 - Video starting while the mini player is hidden
 - Imported default model shown as Whisper Base
 - Freeze when importing large files
-- Copy and replace could delete files. Folders are merged instead of deleted, a replaced file stays until the new copy is complete, and a folder can no longer replace the folder that holds it
 - AVI and FLV marked as deleted, and a crash report window opening over the unsupported format message
 - Second video from another app not replacing the first
 - Unreadable status bar icons on About and Equalizer
