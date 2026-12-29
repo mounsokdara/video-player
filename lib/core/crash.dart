@@ -78,17 +78,6 @@ class CrashLog {
     } catch (_) {}
   }
 
-  static Future<void> clear() async {
-    reports.clear();
-    lastAction = '';
-    _lastFingerprint = null;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('lastAction');
-    } catch (_) {}
-    await AndroidBridge.clearLogs();
-  }
-
   static Future<void> breadcrumb(String action) async {
     lastAction = '${DateTime.now().toIso8601String()}  $action';
     try {

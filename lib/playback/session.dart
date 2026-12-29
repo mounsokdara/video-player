@@ -448,7 +448,9 @@ class PlaybackSession {
   /// The file is there but no extractor can read it (AVI, FLV, ...): unsupported, not deleted.
   static bool isUnsupportedFile(Object e, String path) {
     if (!e.toString().toLowerCase().contains('failed to instantiate extractor')) return false;
-    if (path.startsWith('content:') || path.startsWith('android.resource:')) return false;
+    if (path.startsWith('android.resource:')) return false;
+    // Another app handed this over, and a content: address cannot be checked as a file.
+    if (path.startsWith('content:')) return true;
     try {
       return File(path).existsSync();
     } catch (_) {

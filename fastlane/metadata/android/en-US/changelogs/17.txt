@@ -1,0 +1,2 @@
+• Fixed: crash report window on unsupported videos opened from another app
+• Fixed: partial copy file left after the app is killed is now deleted

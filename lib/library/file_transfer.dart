@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:video_player_app/library/paste_temps.dart';
 
 /// Android allows at most 255 bytes in a file name (UTF-8), so it must be lower than 256.
 const maxNameBytes = 255;
@@ -52,7 +53,6 @@ class PasteResult {
   final List<String> completedSources = [];
   final List<(String, String)> moved = [];
   final List<(String, String)> copiedFiles = [];
-  bool get ok => failed == 0 && !cancelled;
 }
 
 class PasteJob {
@@ -404,11 +404,13 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       }
       // The destination is touched only once the copy is complete.
       final temp = tempIn(p.dirname(to));
+      await PasteTemps.add(temp);
       try {
         await copyFile(File(from), temp, []);
         File(temp).renameSync(to);
       } finally {
         discard(temp);
+        await PasteTemps.removeIfGone(temp);
       }
       if (move) {
         try {
@@ -433,7 +435,10 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
           Directory(src).renameSync(from);
         } else {
           temp = tempIn(dir);
+          await PasteTemps.add(temp);
           await copyDir(Directory(src), temp, []);
+          // Entries are moved out of it from here on, so it is never swept at startup.
+          await PasteTemps.forget(temp);
           from = temp;
           move = true;
           counted = true;
@@ -447,7 +452,10 @@ Future<PasteResult> transferAll(List<String> sources, String dir, PasteJob job) 
       result.failed++;
       result.failedPath ??= dir;
     } finally {
-      if (temp != null) discard(temp);
+      if (temp != null) {
+        discard(temp);
+        await PasteTemps.removeIfGone(temp);
+      }
       // Put back what was left in a folder that was stepped out.
       if (job.cut && from != src && typeOf(from) != FileSystemEntityType.notFound && !_exists(src)) {
         Directory(p.dirname(src)).createSync(recursive: true);

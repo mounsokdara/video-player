@@ -1,5 +1,3 @@
-import 'dart:io';
-
 enum PlayMode { order, loopAll, repeatOne, shuffle, noAutoplay }
 
 enum LayoutMode { list, grid }
@@ -131,19 +129,10 @@ class VideoItem {
     return i == -1 ? '' : title.substring(i + 1).toLowerCase();
   }
 
-  bool get exists => File(path).existsSync();
-
   String get resolutionLabel {
     if (width <= 0 || height <= 0) return 'Unknown';
     final gcd = _gcd(width, height);
     return '$width×$height  (${width ~/ gcd}:${height ~/ gcd})';
-  }
-
-  String get fpsLabel {
-    if (fps == null || fps! <= 0) return '-';
-    final v = fps!;
-    if ((v - v.round()).abs() < 0.05) return '${v.round()} fps';
-    return '${v.toStringAsFixed(2)} fps';
   }
 
   static int _gcd(int a, int b) {

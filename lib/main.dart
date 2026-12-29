@@ -15,6 +15,7 @@ import 'package:video_player_app/library/home.dart';
 import 'package:video_player_app/library/picker.dart';
 import 'package:video_player_app/core/insets.dart';
 import 'package:video_player_app/library/library.dart';
+import 'package:video_player_app/library/paste_temps.dart';
 import 'package:video_player_app/core/models.dart';
 import 'package:video_player_app/native/android_bridge.dart';
 import 'package:video_player_app/settings/settings.dart';
@@ -48,6 +49,7 @@ Future<void> main() async {
     await appSettings.load();
     await AndroidBridge.setForceAlwaysPlay(appSettings.forceAlwaysPlay);
     await CrashLog.install();
+    unawaited(PasteTemps.sweep());
     runApp(const VideoPlayerApp());
   }, (error, stack) {
     CrashLog.record('ZONE', '$error', stack);
